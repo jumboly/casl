@@ -1,0 +1,182 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>0-1 部品はこれだけ</title><style>
+:root{color-scheme:light;--ink:#2b2a27;--sub:#69655c;--line:#d9d4c7;--paper:#fbfaf5;--accent:#1f5f8b;--ask:#fdf0cf}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.95 "Hiragino Sans","Yu Gothic Medium","Yu Gothic",Meiryo,system-ui,sans-serif;line-break:strict;overflow-wrap:anywhere}
+main{max-width:43em;margin:0 auto;padding:56px 24px 96px}
+h1{font-size:1.85em;line-height:1.4;margin:0 0 1.4em}.unit{margin:0;color:var(--sub)}
+h2{font-size:1.32em;line-height:1.5;margin:2.8em 0 .8em}h3{font-size:1.05em;margin:1.8em 0 .3em}h4{font-size:1em;margin:1.4em 0 .3em}
+p{margin:0 0 1.15em}a{color:var(--accent)}li{margin:.25em 0}
+code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,"BIZ UDGothic",monospace}code{font-size:.94em}
+pre.source{background:#f1eee4;padding:16px 20px;line-height:1.7;font-size:15px;overflow-x:auto;overflow-wrap:normal}
+table{border-collapse:collapse;width:100%;margin:0 0 1.5em;line-height:1.65;font-size:.94em}
+th{text-align:left;font-weight:normal;color:var(--sub);font-size:.9em}th,td{border-bottom:1px solid var(--line);padding:9px 14px 9px 0;vertical-align:top}
+.parts td:first-child,.parts td:nth-child(2),.parts th{white-space:nowrap}.steps td:first-child,.meaning td:first-child{white-space:nowrap}
+.steps ul{list-style:none;margin:0;padding:0}.steps li{margin:0}
+.n{display:inline-block;width:1.6em;color:var(--sub)}
+.mem td{padding-top:4px;padding-bottom:4px}.mem .v code{font-weight:bold}.mem th:nth-child(-n+2),.mem td:nth-child(-n+2){white-space:nowrap;padding-right:26px}.gap td{color:var(--sub);background:#f1eee4;padding-left:12px}
+figure{margin:1.6em 0;text-align:center}figcaption{color:var(--sub);font-size:.88em;margin-top:10px;line-height:1.6}
+.bits{display:inline-flex;gap:12px}.digit{display:block}.digit b{display:block;font:bold 30px/1.3 ui-monospace,Menlo,Consolas,monospace}.digit>span{display:flex}
+.digit i{font:normal 15px/24px ui-monospace,Menlo,Consolas,monospace;width:20px;border:1px solid #8d887b;margin-left:-1px;background:#fff}.digit i.b1{background:var(--ink);color:#fff}
+.predict{background:var(--ask);padding:22px 26px 10px;margin:2.6em 0}.predict h2{margin:0 0 .5em;font-size:1.15em}
+.program{margin:0 0 1.5em}.program pre{margin:0}.take{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin:10px 0 0;font-size:.9em}.take button{font:inherit;color:#fff;background:var(--accent);border:0;border-radius:4px;padding:5px 20px;cursor:pointer}.take button:hover{background:#174a6d}
+summary{cursor:pointer}:focus-visible{outline:3px solid #d08a00;outline-offset:3px}
+.answer{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0;margin:0 0 1.6em}.answer>summary{color:var(--accent);font-weight:bold}.answer[open]>summary{margin-bottom:1em}
+.teacher{background:#edf1ee;padding:12px 20px;margin:2em 0;font-size:.93em;line-height:1.85}.teacher>summary{color:#47594f}.teacher[open]>summary{margin-bottom:.8em}
+dt{font-weight:bold;margin-top:1em}dd{margin:0}.sum h3:first-child{margin-top:0}
+@media(max-width:560px){body{font-size:16px}main{padding:32px 18px 64px}h2{margin-top:2.3em}.bits{gap:7px}.digit i{width:16px;font-size:13px}.predict{padding:18px 18px 6px}pre.source{font-size:13px;padding:14px}
+.parts thead{display:none}.parts tr{display:block;border-bottom:1px solid var(--line);padding:8px 0}.parts td,.parts td:nth-child(2){display:block;border:0;padding:0;white-space:normal}.parts td:nth-child(2){color:var(--sub);font-size:.92em}.parts br{display:none}
+.steps td:first-child{white-space:normal}.mem th:nth-child(-n+2),.mem td:nth-child(-n+2){padding-right:14px}}
+</style></head><body><main>
+<header><p class="unit">第0部　馴染む</p><h1>0-1　部品はこれだけ</h1></header>
+
+<p>基本情報の勉強で、CPU、レジスタ、主記憶、スタックポインタといった言葉に出会ったと思います。試験では、言葉と説明を結びつければ答えられました。この章では、その<strong>実物が動くところ</strong>を見ます。</p>
+<p>計算問題は出しません。命令も覚えなくて大丈夫です。この章で見つけてほしいのは 1 つだけ。<strong>プログラムが動くとき、値が入っている場所は何種類あるのか</strong>です。</p>
+
+<h2>小さなコンピューターを 1 台用意する</h2>
+<p>ふだん使っているパソコンの CPU は、部品が多すぎて全体を眺められません。そこで、<b>COMET II</b>（コメット・ツー）という小さなコンピューターを使います。情報処理技術者試験のために仕様が決められた、架空の機械です。架空ですが、値を置いて、読んで、計算して、書くという動き方は本物と同じです。</p>
+<p>COMET II で値を入れておける場所は、次の表がすべてです。</p>
+<table class="parts">
+<thead><tr><th>場所</th><th>基本情報で聞いた言葉</th><th>何が入るか</th></tr></thead>
+<tbody>
+<tr><td><b>GR0〜GR7</b></td><td>汎用レジスタ</td><td>計算に使う値。8 本ある</td></tr>
+<tr><td><b>PR</b></td><td>プログラムカウンタ、<br>プログラムレジスタ</td><td>次に読む命令の番地</td></tr>
+<tr><td><b>SP</b></td><td>スタックポインタ</td><td>スタックの一番上の番地</td></tr>
+<tr><td><b>FR</b></td><td>フラグレジスタ</td><td>直前の計算の結果が「0 だった」「マイナスだった」などの印</td></tr>
+<tr><td><b>メモリ</b></td><td>主記憶</td><td>値を入れるマスが 65,536 個。1 マスごとに番地（アドレス）が付いている</td></tr>
+</tbody></table>
+<p>上の 4 つが CPU の中にあるレジスタ、最後の 1 つが CPU の外にあるメモリです。</p>
+<p>C# や C++ で毎日使っているものを思い浮かべて、もう一度表を見てください。<strong>変数も、型も、関数も、クラスも載っていません。</strong>書き忘れではありません。そういう部品は無いのです。では、どこへ行ったのか。それをこれから少しずつ見ていきます。</p>
+
+<h2>値はどう見えるか</h2>
+<p>動かす前に、値がどう見えるかだけ押さえておきます。<strong>2 進数を読めるようになる必要はありません。</strong>この先で見るのは、4 文字の書き方だけです。</p>
+<p>CPU の中にも、メモリの中にも、あるのは <strong>0 と 1 だけ</strong>です。COMET II では、それが 16 個で 1 組になっています。5 という値なら、次の図の上の段のように入っています。</p>
+<figure><span class="bits" role="img" aria-label="0005 を 0 と 1 で書いたもの"><span class="digit"><span><i class="b0">0</i><i class="b0">0</i><i class="b0">0</i><i class="b0">0</i></span><b>0</b></span><span class="digit"><span><i class="b0">0</i><i class="b0">0</i><i class="b0">0</i><i class="b0">0</i></span><b>0</b></span><span class="digit"><span><i class="b0">0</i><i class="b0">0</i><i class="b0">0</i><i class="b0">0</i></span><b>0</b></span><span class="digit"><span><i class="b0">0</i><i class="b1">1</i><i class="b0">0</i><i class="b1">1</i></span><b>5</b></span></span><figcaption>上の段が、実際に入っているもの。下の段は、4 個ずつを 1 文字にまとめた書き方</figcaption></figure>
+<p>5 のような小さな値でも、16 個ぜんぶがそこにあります。使わない分が消えて短くなることはなく、余った場所には 0 が入っています。</p>
+<p>ただ、0 と 1 が 16 個も並ぶと、人には読みにくいものです。そこで、4 個ずつまとめて 1 文字で書きます。それが下の段の <code>0005</code> で、基本情報で「16 進数」と呼んでいたものです。4 個の 0 と 1 の並び方は 16 通りあり、0〜9 では足りないので A〜F も使います。<code>FEFF</code> のように英字だけでも、値の 1 つです。</p>
+<p>同じ並びを、ふだんの数字で書くと 5 になります。これが「10 進数」です。<strong>16 進数に変えても、10 進数に変えても、中身は何も変わりません。</strong>入っているのはずっと同じ 0 と 1 で、人が読むときの書き方が違うだけです。</p>
+<p>いまは「値はどれも 4 文字。英字が混じることもある」と思っておけば、先へ進めます。例外は FR で、0 か 1 の印が 3 つ並ぶだけの小さな場所です。</p>
+<details class="teacher"><summary>教える人へ：16進数で止まったとき</summary>
+<p>この章では、10 進数への直し方を説明しなくて構いません。変換の練習を始めると、章の目的の「場所は何種類か」から離れます。</p>
+<dl><dt>「なぜ 16 進数なんですか」</dt><dd>16 個の 0 と 1 を書くのは長く、読み間違えるからです。4 個でちょうど 16 通りなので、4 個ごとに 1 文字へ置き換えられます。10 進数では、こうきれいに区切れません。</dd>
+<dt>「5 なら 3 個（101）で足りるのでは」</dt><dd>紙に書く数ならそうです。ここにあるのは数ではなく、16 個で 1 組の入れ物です。16 個は減らせないので、残りも 0 か 1 のどちらかになります。詳しくは第一周の「型はない」で扱います。</dd></dl></details>
+
+<h2>動かすプログラム</h2>
+<p>部品を 1 つずつ動かすための、短いプログラムです。COMET II のプログラムは、<b>CASL II</b>（キャスル・ツー）という言語で書きます。1 行に 1 つ、CPU への命令を書いていくだけの言語です。</p>
+<div class="program"><pre class="source">PARTS   START
+        LAD   GR1,5
+        ST    GR1,BOX
+        PUSH  0,GR1
+        SUBA  GR1,FIVE
+        POP   GR2
+        RET
+FIVE    DC    5
+BOX     DS    1
+        END</pre>
+<p class="take"><button type="button" data-copy>コピー</button><a href="data:text/plain;charset=utf-8,PARTS%20%20%20START%0A%20%20%20%20%20%20%20%20LAD%20%20%20GR1%2C5%0A%20%20%20%20%20%20%20%20ST%20%20%20%20GR1%2CBOX%0A%20%20%20%20%20%20%20%20PUSH%20%200%2CGR1%0A%20%20%20%20%20%20%20%20SUBA%20%20GR1%2CFIVE%0A%20%20%20%20%20%20%20%20POP%20%20%20GR2%0A%20%20%20%20%20%20%20%20RET%0AFIVE%20%20%20%20DC%20%20%20%205%0ABOX%20%20%20%20%20DS%20%20%20%201%0A%20%20%20%20%20%20%20%20END%0A" download="parts.cas">parts.cas をダウンロード</a><span role="status"></span></p></div>
+<p>命令は真ん中の 6 行だけです。だいたいの意味を添えます。覚える必要はありません。</p>
+<table class="meaning"><tbody>
+<tr><td><span class="n">1</span><code>LAD GR1,5</code></td><td>GR1 に 5 を入れる</td></tr>
+<tr><td><span class="n">2</span><code>ST GR1,BOX</code></td><td>GR1 の値を、メモリの BOX のマスに書く</td></tr>
+<tr><td><span class="n">3</span><code>PUSH 0,GR1</code></td><td>GR1 の値を、スタックに積む</td></tr>
+<tr><td><span class="n">4</span><code>SUBA GR1,FIVE</code></td><td>GR1 から、FIVE のマスにある 5 を引く</td></tr>
+<tr><td><span class="n">5</span><code>POP GR2</code></td><td>スタックの一番上を取り出して、GR2 に入れる</td></tr>
+<tr><td><span class="n">6</span><code>RET</code></td><td>終わり。OS に戻る</td></tr>
+</tbody></table>
+<p>スタックは、最後に積んだものから先に取り出す置き場のことです。基本情報に出てきた、あのスタックです。</p>
+<p>残りの行は命令ではありません。<code>START</code> と <code>END</code> は、プログラムの始まりと終わりの目印。<code>FIVE</code> と <code>BOX</code> は、メモリのマスに付けた名前です。FIVE には最初から 5 が入っていて、BOX は場所だけ空けてあります。</p>
+
+<section class="predict"><h2>動かす前に予想する</h2>
+<p>6 つの命令を 1 つずつ実行すると、そのたびにどこかの値が変わります。</p>
+<ol><li>変わる場所は、さっきの表の 5 つのうち、何種類でしょう。</li><li>6 回とも必ず変わる場所が 1 つあります。どれでしょう。</li></ol>
+<p>外れても構いません。先に決めておくと、動かしたときに見る場所がはっきりします。</p></section>
+
+<h2>動かしてみる</h2>
+<p><a href="../simulator/" target="_blank" rel="noopener">シミュレーター</a>を開き、上のプログラムをコピーして、左の欄に貼り付けます。ダウンロードした <code>parts.cas</code> を、シミュレーターの上へドラッグしても構いません。画面の広いパソコンが見やすいです。</p>
+<p>貼り付けたら「アセンブル」を押します。ドラッグしたときは、押さなくても済んでいます。行の左に番地と 4 文字の値が付いたら、準備はできています。</p>
+<p>「1命令」のボタンを 6 回押します。1 回押すたびに手を止めて、<strong>どこの値が変わったか</strong>を探してください。変わった値には色が付きます。右側の上がレジスタ、下がメモリです。レジスタには、左端の「2進」から順に、同じ値の書き方が 4 通り並んでいますが、見るのは左から 2 つ目の「16進」だけで構いません。</p>
+<p>途中で見失ったら「リセット」を押すと、最初からやり直せます。何回やっても同じ動きをします。</p>
+
+<h2>答え合わせ</h2>
+<details class="answer"><summary>動かしてから開く</summary>
+<p>変わる場所は <strong>5 種類全部</strong>、毎回変わるのは <strong>PR</strong> です。</p>
+<table class="steps"><thead><tr><th>命令</th><th>変わった場所</th></tr></thead><tbody><tr><td><span class="n">1</span><code>LAD GR1,5</code></td><td><ul><li><b>GR1</b> <code>0000</code> → <code>0005</code></li><li><b>PR</b> <code>1000</code> → <code>1002</code></li></ul></td></tr><tr><td><span class="n">2</span><code>ST GR1,BOX</code></td><td><ul><li><b>メモリ <code>100B</code> 番地</b> <code>CDCD</code> → <code>0005</code></li><li><b>PR</b> <code>1002</code> → <code>1004</code></li></ul></td></tr><tr><td><span class="n">3</span><code>PUSH 0,GR1</code></td><td><ul><li><b>メモリ <code>FEFE</code> 番地</b> <code>CDCD</code> → <code>0005</code></li><li><b>SP</b> <code>FEFF</code> → <code>FEFE</code></li><li><b>PR</b> <code>1004</code> → <code>1006</code></li></ul></td></tr><tr><td><span class="n">4</span><code>SUBA GR1,FIVE</code></td><td><ul><li><b>GR1</b> <code>0005</code> → <code>0000</code></li><li><b>FR の ZF</b> <code>0</code> → <code>1</code></li><li><b>PR</b> <code>1006</code> → <code>1008</code></li></ul></td></tr><tr><td><span class="n">5</span><code>POP GR2</code></td><td><ul><li><b>GR2</b> <code>0000</code> → <code>0005</code></li><li><b>SP</b> <code>FEFE</code> → <code>FEFF</code></li><li><b>PR</b> <code>1008</code> → <code>1009</code></li></ul></td></tr><tr><td><span class="n">6</span><code>RET</code></td><td><ul><li><b>SP</b> <code>FEFF</code> → <code>FF00</code></li><li><b>PR</b> <code>1009</code> → <code>FF00</code></li></ul></td></tr></tbody></table>
+<p>順に見どころを拾います。</p>
+<h3>2 回目：メモリは、書かれるまで変わらない</h3>
+<p>1 回目で GR1 は <code>0005</code> になりました。でも BOX のマスは <code>CDCD</code> のままで、2 回目の命令が書いて初めて <code>0005</code> になります。<code>CDCD</code> は「まだ誰も書いていない」ことが分かるように、このシミュレーターが入れておいた目印です。</p>
+<h3>3 回目と 5 回目：スタックは特別な箱ではない</h3>
+<p>3 回目で積んだ 5 は、メモリの <code>FEFE</code> 番地に入りました。スタックという専用の入れ物があるのではなく、<strong>メモリの一部をそう呼んで使っている</strong>だけです。SP は「いま一番上はどの番地か」を持っていて、積むと 1 減り、取り出すと 1 増えて元に戻ります。</p>
+<p>取り出した後も、<code>FEFE</code> 番地には <code>0005</code> が残っています。消す動作はどこにもありません。SP が別の番地を指すようになっただけです。</p>
+<h3>4 回目：計算すると、結果の印が残る</h3>
+<p>5 から 5 を引いて GR1 が <code>0000</code> になり、同時に FR の ZF が 1 になりました。ZF は「結果が 0 だった」の印です。画面では FR の行に、OF や SF という別の印と並んでいます。何の役に立つのかは、次の 0-2 で見ます。</p>
+<h3>毎回：PR が進む</h3>
+<p>PR には、次に読む命令の番地が入っています。1 つ実行するたびに、次の命令の番地へ書き換わります。「プログラムが上から順に動く」というのは、この値が増えていくことです。</p>
+<h3>6 回目：最後だけ、遠くへ飛ぶ</h3>
+<p>RET では、PR が <code>1009</code> の次ではなく <code>FF00</code> になりました。ここは OS の場所です。戻り先の番地は、始まる前から OS がスタックに積んでありました。RET はそれを取り出して PR に入れる命令なので、SP も 1 増えています。</p>
+</details>
+
+<h2>命令はどこにあったのか</h2>
+<p>PR が「次に読む命令の番地」を持っているなら、命令にも番地があるはずです。動かし終わったあとのメモリを見てみます。</p>
+<details class="answer"><summary>答え合わせが済んだら開く</summary>
+<table class="mem"><thead><tr><th>番地</th><th>入っている値</th><th>説明（メモリには書かれていない）</th></tr></thead><tbody><tr><td><code>1000</code></td><td class="v"><code>1210</code></td><td><code>LAD GR1,5</code></td></tr><tr><td><code>1001</code></td><td class="v"><code>0005</code></td><td>同じ命令の続き</td></tr><tr><td><code>1002</code></td><td class="v"><code>1110</code></td><td><code>ST GR1,BOX</code></td></tr><tr><td><code>1003</code></td><td class="v"><code>100B</code></td><td>同じ命令の続き</td></tr><tr><td><code>1004</code></td><td class="v"><code>7001</code></td><td><code>PUSH 0,GR1</code></td></tr><tr><td><code>1005</code></td><td class="v"><code>0000</code></td><td>同じ命令の続き</td></tr><tr><td><code>1006</code></td><td class="v"><code>2110</code></td><td><code>SUBA GR1,FIVE</code></td></tr><tr><td><code>1007</code></td><td class="v"><code>100A</code></td><td>同じ命令の続き</td></tr><tr><td><code>1008</code></td><td class="v"><code>7120</code></td><td><code>POP GR2</code></td></tr><tr><td><code>1009</code></td><td class="v"><code>8100</code></td><td><code>RET</code></td></tr><tr><td><code>100A</code></td><td class="v"><code>0005</code></td><td>FIVE。最初から置いてある 5</td></tr><tr><td><code>100B</code></td><td class="v"><code>0005</code></td><td>BOX。ST が書いた</td></tr><tr class="gap"><td colspan="3">⋮　まだ誰も書いていないマスが続く</td></tr><tr><td><code>FEFE</code></td><td class="v"><code>0005</code></td><td>PUSH が積んだ。取り出した後も残っている</td></tr><tr><td><code>FEFF</code></td><td class="v"><code>FF00</code></td><td>OS が置いた、戻り先の番地</td></tr></tbody></table>
+<p>LAD や ST という文字は、どこにもありません。命令も、FIVE の 5 も、BOX に書いた 5 も、スタックに積んだ 5 も、<strong>みな同じ 4 文字の値で、同じメモリに入っています</strong>。右の列の説明は、読みやすいようにこの教材が付けたものです。</p>
+<p>命令には 1 マスのものと 2 マスのものがあります。PR が 2 ずつ増えたり 1 だけ増えたりしていたのは、そのためです。</p>
+<p>どの値がどの命令になるのかは、いまは気にしなくて大丈夫です。0-3 でじっくり見ます。</p>
+</details>
+<details class="teacher"><summary>教える人へ：最初のプログラムの見どころ</summary>
+<p>一番見てほしいのは、値が変わる場所が表の外に出ないことです。「いま変わったのは、表のどれ？」と毎回聞くと、全部が 5 つのどれかに収まることに自分で気づけます。命令の書き方の説明は、聞かれるまで要りません。</p>
+<h4>出そうな質問</h4>
+<dl><dt>「PUSH の 0 は何ですか」</dt><dd>「0 に GR1 の値を足したもの」を積む、という書き方です。0 を足すので GR1 の値がそのまま積まれます。足し算が付いている理由は、第一周の「アドレッシング」で扱います。</dd>
+<dt>「積むのに、なぜ SP が減るんですか」</dt><dd>COMET II のスタックは、番地の小さいほうへ伸びる決まりだからです。<code>FEFF</code> の 1 つ前が <code>FEFE</code> です。私たちのパソコンの CPU も同じ向きですが、そうでない機械も作れます。</dd>
+<dt>「本物の CPU にも、レジスタしかないんですか」</dt><dd>計算をする回路や、メモリの写しを持つキャッシュなどもあります。ただ、プログラムから「ここに値を置く」と指定できる場所という意味では、レジスタとメモリが基本です。</dd>
+<dt>「C# の int は 32 ビットですよね」</dt><dd>COMET II の 1 マスは 16 ビットです。マスの幅は機械ごとの約束事で、決まった幅があること自体はどの機械でも同じです。</dd></dl>
+<h4>思い出しておくとよいこと</h4>
+<ul><li>GR は General Register、SP は Stack Pointer、PR は Program Register、FR は Flag Register。FR の中身は OF・SF・ZF の 3 つ。</li>
+<li>始まったときの SP は <code>FEFF</code> です。OS がこのプログラムを呼び出すときに、戻り先の番地 <code>FF00</code> をすでに 1 つ積んでいます。最後の RET はそれを取り出して PR に入れるので、PR が <code>FF00</code> になります。</li>
+<li>FR を変えるのは、この中では SUBA だけ。LAD・ST・PUSH・POP は変えません。</li></ul></details>
+
+<h2>画面に文字を出すのは誰か</h2>
+<p>5 つの場所の中に、画面もキーボードもありませんでした。では、文字はどうやって出すのでしょう。もう 1 つだけ動かします。</p>
+<div class="program"><pre class="source">DOOR    START
+        OUT   MSG,LEN
+        RET
+MSG     DC    'HI'
+LEN     DC    2
+        END</pre>
+<p class="take"><button type="button" data-copy>コピー</button><a href="data:text/plain;charset=utf-8,DOOR%20%20%20%20START%0A%20%20%20%20%20%20%20%20OUT%20%20%20MSG%2CLEN%0A%20%20%20%20%20%20%20%20RET%0AMSG%20%20%20%20%20DC%20%20%20%20'HI'%0ALEN%20%20%20%20%20DC%20%20%20%202%0A%20%20%20%20%20%20%20%20END%0A" download="door.cas">door.cas をダウンロード</a><span role="status"></span></p></div>
+<p><code>OUT</code> は「MSG の文字を、LEN の数だけ画面に出して」という行です。MSG には <code>'HI'</code>、LEN には文字数の 2 を置いてあります。</p>
+<section class="predict"><h2>動かす前に予想する</h2>
+<p>MSG と名付けたメモリのマスには、何が入っているでしょう。メモリの値は、どれも 4 文字の数でしたね。</p></section>
+<p>さっきと同じように、シミュレーターに貼り付けてアセンブルします。前のプログラムが残っていたら、「ソースを直す」を押して、全部消してから貼り付けます。</p>
+<p>今度は「実行」を 1 回押すと、最後まで進みます。画面の下に HI と出たら、メモリの <code>100D</code> 番地を見てください。</p>
+<details class="answer"><summary>動かしてから開く</summary>
+<table class="mem"><thead><tr><th>番地</th><th>入っている値</th><th>説明（メモリには書かれていない）</th></tr></thead><tbody><tr><td><code>100D</code></td><td class="v"><code>0048</code></td><td>MSG。H の番号</td></tr><tr><td><code>100E</code></td><td class="v"><code>0049</code></td><td>I の番号</td></tr><tr><td><code>100F</code></td><td class="v"><code>0002</code></td><td>LEN。文字数</td></tr></tbody></table>
+<p>入っていたのは文字ではなく、<strong>番号</strong>でした。基本情報に出てきた文字コードです。H は <code>0048</code>、I は <code>0049</code> と決めてあります。マスの中に H の形をしたものはありません。</p>
+<p>それを文字の形にして画面へ出したのは、CPU ではなく <b>OS</b> です。プログラムがしたのは、「この番地から 2 文字分お願いします」と OS に頼むことだけ。CPU は、画面があることさえ知りません。</p>
+</details>
+<details class="teacher"><summary>教える人へ：OUT の見どころ</summary>
+<p>「1命令」で進めると、OUT の 1 行だけで 7 回押すことになります。OUT は CPU の命令ではなく、7 つの命令をまとめて書く略記だからです。0-3 で種明かしをするので、ここでは「実行」で通り過ぎるのがおすすめです。押してしまって質問が出たら、「あとで見せるね」で十分です。</p>
+<dl><dt>「H が <code>0048</code> なのは、誰が決めたんですか」</dt><dd>人が決めた規格です。COMET II は JIS X 0201 という表を使います。英数字の番号は ASCII とほぼ同じで、C++ で H を整数として表示すると出る 72 も、同じ番号の 10 進数での書き方です。</dd>
+<dt>「OS にはどうやって頼むんですか」</dt><dd>OUT の中に、SVC という OS を呼ぶ命令が入っています。頼む前に、文字がある番地と文字数がある番地を、GR1 と GR2 に入れています。</dd></dl></details>
+
+<h2>この章のまとめ</h2>
+<div class="sum"><h3>どのコンピューターでもだいたい同じこと（原理）</h3>
+<ul><li>値を置ける場所は、CPU の中の少しのレジスタと、番地の付いたメモリだけ。変数・型・関数という部品はない。</li>
+<li>1 マスの幅は決まっていて、小さな値でも幅は変わらない。</li>
+<li>CPU は画面を知らない。画面に出すのは OS に頼む。</li></ul>
+<h3>COMET II ではこう決めている、ということ（約束事）</h3>
+<ul><li>GR が 8 本あること。SP・PR・FR という名前。1 マスが 16 ビットであること。</li>
+<li>スタックが、番地の小さいほうへ伸びること。</li>
+<li>H が <code>0048</code> 番であること。</li>
+<li>まだ書いていないマスが <code>CDCD</code> に見えること。これはこのシミュレーターだけの目印。</li></ul></div>
+<p>持ち帰ってほしいのは、原理のほうです。約束事は、忘れたらこのページを見れば足ります。</p>
+<p>次の 0-2 では、足し算をするプログラムを 1 命令ずつ追います。今度は「どこが変わるか」に加えて、「いくつになるか」も予想してみます。</p>
+</main><script>
+for (const b of document.querySelectorAll('[data-copy]')) b.onclick = async () => {
+  const pre = b.closest('.program').querySelector('pre'), message = b.closest('.take').querySelector('[role=status]');
+  let done = false;
+  try { await navigator.clipboard.writeText(pre.textContent + '\n'); done = true; } catch {
+    getSelection().selectAllChildren(pre);
+    done = document.execCommand('copy');
+  }
+  message.textContent = done ? 'コピーしました' : '選択しました。Ctrl+C（Mac は ⌘C）で写せます';
+};</script></body></html>

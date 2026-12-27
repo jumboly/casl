@@ -1,0 +1,2572 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>COMET II シミュレーター</title>
+<script>
+// 描き始める前に決める。後から変えると、別のテーマが一瞬見える。
+try {
+  const theme = localStorage.getItem('casl-theme');
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+} catch {}
+</script>
+<style>/* 文字の色は種類、黄色の背景は変わった値、青い行は次の命令。この 3 つのほかに色を使わない。 */
+:root {
+  /* 選んだテーマは data-theme に入る。無ければ OS の設定に従い、開いたままでも切り替わる。 */
+  color-scheme: light dark;
+  --bg: light-dark(#fbfbfb, #141414); --text: light-dark(#1c1c1c, #dcdcdc); --dim: light-dark(#666666, #949494);
+  --disabled: light-dark(#a0a0a0, #6b6b6b); --selection: light-dark(rgb(0 0 0 / .16), rgb(255 255 255 / .22));
+  /* 色分けした文字を載せるので、文字の選択より薄くする。 */
+  --picked: light-dark(rgb(0 0 0 / .09), rgb(255 255 255 / .17));
+  /* 線は 3 段。領域の境がいちばんはっきりし、表の中の罫線がいちばん薄い。罫線は青い行の上でも見えるよう透かす。 */
+  --line: light-dark(#808080, #6e6e6e); --control: light-dark(#b8b8b8, #484848);
+  --rule: 1px solid light-dark(rgb(0 0 0 / .13), rgb(255 255 255 / .12));
+  --next: light-dark(#cde2f6, #1d3b57); --changed-bg: light-dark(#ffe08a, #5b4300); --changed: light-dark(#573a00, #ffd479);
+  --machine: light-dark(#17702f, #7fcf8f); --macro: light-dark(#686600, #b3cc5c); --register: light-dark(#7b3cba, #c9a5f2);
+  --label: light-dark(#00668c, #6ec6e6); --pseudo: light-dark(#5a5a5a, #b4b4b4); --comment: light-dark(#6e6e6e, #8a8a8a);
+  --row: 21px;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+.k-machine { color: var(--machine); }
+.k-macro { color: var(--macro); }
+.k-register { color: var(--register); }
+.k-label { color: var(--label); }
+.k-pseudo { color: var(--pseudo); }
+.k-comment { color: var(--comment); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+  font: 14px/var(--row) ui-monospace, "SF Mono", Menlo, Consolas, "BIZ UDGothic", "MS Gothic", monospace;
+}
+h1 { font: inherit; margin: 0 12px 0 0; }
+button, input, textarea { font: inherit; color: inherit; background: none; border: 1px solid var(--control); border-radius: 0; padding: 1px 10px; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--dim); }
+button:disabled { color: var(--disabled); cursor: default; }
+button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+:focus-visible { outline: 1px solid var(--text); outline-offset: 1px; }
+.dim, .head { color: var(--dim); }
+.head { white-space: pre; border-bottom: var(--rule); }
+
+header { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+header button { flex: none; white-space: pre; }
+kbd { font: inherit; font-size: 12px; color: var(--dim); margin-left: 8px; }
+button:disabled kbd { color: inherit; }
+#assemble { min-width: 150px; }
+#theme { border: 0; padding: 1px 0; color: var(--dim); background: var(--bg); }
+#status { flex: 1; margin-left: 12px; min-width: 0; }
+
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 610px; }
+#code { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
+#code-head { padding-top: 6px; }
+#code-head { display: flex; }
+#code-head span { flex: none; }
+#code-head .key { margin-left: auto; padding-right: 12px; }
+
+/* アセンブルの前後でソースの文字が動かないよう、書く欄の左を番地と語の列の幅だけ空ける。 */
+#editor { flex: 1; min-height: 0; display: flex; }
+#editor > span { flex: none; }
+#line-numbers { margin: 0; font: inherit; color: var(--dim); text-align: right; overflow: hidden; }
+#paper { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+/* 色は後ろの #colors が出し、欄の文字は透明にして重ねる。文字の幅が変わる設定は、両方に同じものを使う。 */
+#source, #colors { font: inherit; white-space: pre; tab-size: 8; letter-spacing: 0; font-variant-ligatures: none; margin: 0; padding: 0; border: 0; }
+#colors { position: absolute; top: 0; left: 0; pointer-events: none; }
+#source { position: relative; display: block; width: 100%; height: 100%; resize: none; outline: none; overflow: auto; color: transparent; caret-color: var(--text); }
+#source::selection { color: transparent; background: var(--selection); }
+/* 変換中は OS が文字の上に下線などを描くので、欄の文字をそのまま見せる。 */
+.composing #source { color: var(--text); }
+.composing #colors { visibility: hidden; }
+#source::placeholder { color: var(--dim); }
+#line-numbers .bad { background: var(--text); color: var(--bg); }
+#errors { border-top: 1px solid var(--line); padding: 6px 12px; max-height: 40%; overflow: auto; flex-shrink: 0; }
+#errors:empty { display: none; }
+
+#listing { flex: 1; min-height: 0; overflow: auto; position: relative; }
+#listing .row { display: flex; width: max-content; min-width: 100%; white-space: pre; }
+#listing .row > span { flex: none; }
+.number, #line-numbers { width: 6ch; }
+.address-column { width: 7ch; padding-left: 2ch; }
+.words { width: 11ch; padding-left: 1ch; margin-right: 1ch; }
+.words.wide { width: auto; padding-right: 2ch; }
+/* 語の数が行ごとに違う .hex では、語の右の線が揃わないので引かない。 */
+.address-column, #code:not(.hex) .words { border-right: var(--rule); }
+#listing .number { text-align: right; color: var(--dim); }
+#listing .address-column { color: var(--dim); }
+/* 青い背景では灰色が沈むので、背景から少し離す。 */
+#listing .next { background: var(--next); --dim: light-dark(#505050, #b2b2b2); --comment: light-dark(#555555, #aaaaaa); --pseudo: light-dark(#4a4a4a, #c4c4c4); }
+[data-ref] { cursor: help; }
+
+#stages { flex: none; height: calc(var(--row) * 5 + 9px); padding: 4px 12px; overflow: auto; border-top: 1px solid var(--line); }
+#stages div { padding-left: 10ch; }
+#stages b { font-weight: normal; color: var(--dim); display: inline-block; width: 10ch; margin-left: -10ch; }
+#stages span { display: inline-block; margin-right: 2ch; }
+
+#state { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#registers { border-collapse: collapse; margin: 6px 12px 8px; white-space: pre; }
+#registers th, #registers td { padding: 0 1.5ch; font-weight: normal; text-align: right; }
+#registers th:first-child { text-align: left; padding-left: 0; }
+/* 名前｜2進｜16進｜10進 で区切る。10進の 2 列は同じ仲間なので、間は余白だけにする。 */
+#registers :is(th, td):nth-child(-n+3) { border-right: var(--rule); }
+#registers thead th { border-bottom: var(--rule); }
+/* 値が入る前後で列が動かないようにする。 */
+#registers th:nth-child(2) { min-width: calc(22ch + 2px); }
+#registers th:nth-child(3) { min-width: calc(7ch + 2px); }
+#registers thead th { color: var(--dim); }
+#registers tbody th { color: var(--register); }
+.changed { background: var(--changed-bg); color: var(--changed); }
+
+#memory { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); padding-top: 6px; }
+#notation { display: flex; padding: 0 12px 4px; }
+#notation span { margin-right: 12px; }
+#notation button + button { border-left: 0; }
+#dump-head, #dump-note { padding: 0 12px; }
+#dump { flex: 1; min-height: 0; overflow: auto; }
+#sizer { position: relative; }
+#dump .line { position: absolute; left: 12px; height: var(--row); white-space: pre; }
+#memory .address { display: inline-block; width: 5ch; height: var(--row); margin-right: 1ch; border-right: var(--rule); vertical-align: top; }
+/* 1 行の語を半分ずつに分ける。線にすると番地の線と紛れる。 */
+#memory .half { margin-left: 1ch; }
+#dump .address:not(.omitted), #dump .unwritten { color: var(--dim); }
+#dump .changed { color: var(--changed); }
+/* PR は下、SP は上の線。同じ語を指しても、変化の色が付いても、両方読める。 */
+.at-pr { border-bottom: 2px solid var(--text); }
+.at-sp { border-top: 2px solid var(--text); }
+
+.stale #state { opacity: .45; }
+
+footer { border-top: 1px solid var(--line); }
+#console { height: calc(var(--row) * 4); padding: 0 12px; margin-top: 4px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#console:empty::before { content: "入出力"; color: var(--dim); }
+#input-form { display: flex; align-items: center; gap: 8px; padding: 4px 12px 8px; }
+#input { flex: 1; min-width: 0; }
+.wait #input { border-color: var(--text); }
+
+#balloon { position: fixed; z-index: 1; width: max-content; max-width: 560px; padding: 6px 12px; background: var(--bg); border: 1px solid var(--dim); pointer-events: none; }
+#balloon.pinned { pointer-events: auto; border-color: var(--text); }
+#balloon div { white-space: pre-wrap; }
+#balloon table { border-collapse: collapse; margin: 4px 0; }
+#balloon td { padding: 0 2ch 0 0; vertical-align: top; }
+#balloon td:first-child { white-space: pre; }
+#balloon .note { padding-left: 1em; text-indent: -1em; }
+#balloon .note::before { content: "・"; }
+
+#completion { position: fixed; z-index: 1; width: max-content; max-width: 600px; padding: 6px 12px; background: var(--bg); border: 1px solid var(--dim); }
+#completion table { border-collapse: collapse; }
+#completion td { padding: 0 2ch 0 0; vertical-align: top; }
+#completion td:first-child, .hint div { white-space: pre; }
+#completion mark { color: inherit; background: var(--picked); box-shadow: 0 2px var(--text); }
+#candidates { overflow-y: auto; margin: 0 -12px; }
+.hint + #candidates, #candidate-notes { border-top: 1px solid var(--control); margin-top: 4px; padding-top: 4px; }
+#candidate-notes:empty { display: none; }
+[role="option"] { padding: 0 12px; white-space: pre; cursor: pointer; }
+[role="option"][aria-selected="true"] { background: var(--picked); --dim: var(--text); }
+[role="option"] > span { display: inline-block; }
+[role="option"] .name { width: 9ch; }
+[role="option"] .usage { width: 20ch; }
+
+#reference { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; border: 0; padding: 0 24px 24px; background: var(--bg); color: var(--text); overflow: auto; }
+#reference header { position: sticky; top: 0; background: var(--bg); margin: 0 -24px; padding: 6px 24px; justify-content: space-between; }
+#reference h2, #reference h3 { font: inherit; margin: 0; }
+#reference h3 { color: var(--dim); margin-top: 21px; border-bottom: var(--rule); }
+#reference table { border-collapse: collapse; }
+#reference td { padding: 2px 3ch 2px 0; vertical-align: top; }
+#reference td:first-child { white-space: pre; min-width: 22ch; }
+#reference tr.first > td { border-top: var(--rule); }
+#reference .effect { min-width: 40ch; }
+#reference .title { min-width: 18ch; }
+</style>
+</head>
+<body>
+<header>
+  <h1>COMET II</h1>
+  <button id="assemble"><span></span><kbd></kbd></button>
+  <button id="step"><span>1命令</span><kbd>N</kbd></button>
+  <button id="stage"><span>1段階</span><kbd>S</kbd></button>
+  <button id="run"><span>実行</span><kbd>R</kbd></button>
+  <button id="reset"><span>リセット</span><kbd>0</kbd></button>
+  <div id="status" role="status"></div>
+  <button id="open-reference">リファレンス</button>
+  <select id="theme" aria-label="表示のテーマ">
+    <option value="system">システム</option>
+    <option value="light">ライト</option>
+    <option value="dark">ダーク</option>
+  </select>
+</header>
+
+<main>
+  <section id="code" aria-label="ソースと機械語">
+    <div id="code-head" class="head"></div>
+    <div id="listing" hidden></div>
+    <div id="editor">
+      <pre id="line-numbers" aria-hidden="true"></pre>
+      <span class="address-column"></span><span class="words"></span>
+      <div id="paper">
+      <pre id="colors" aria-hidden="true"></pre>
+      <textarea id="source" spellcheck="false" wrap="off" aria-autocomplete="list" aria-haspopup="listbox" aria-label="CASL II のソース、または 16 進の語"
+        placeholder="CASL II のソースか、16 進の語を貼り付ける。&#10;.cas／.hex のファイルを、ここへドラッグしてもよい。"></textarea>
+      </div>
+    </div>
+    <div id="errors" role="alert"></div>
+    <div id="stages" aria-live="polite" aria-label="命令の 3 段階"></div>
+  </section>
+
+  <div id="state">
+    <section aria-label="レジスタ"><table id="registers"></table></section>
+    <section id="memory" aria-label="メモリ">
+      <div id="notation" role="group" aria-label="メモリの表記">
+        <span>メモリ</span>
+        <button data-notation="bin" aria-pressed="false">2進</button>
+        <button data-notation="hex" aria-pressed="true">16進</button>
+        <button data-notation="unsigned" aria-pressed="false">10進 符号なし</button>
+        <button data-notation="signed" aria-pressed="false">10進 符号付き</button>
+      </div>
+      <div id="dump-head" class="head"></div>
+      <div id="dump" tabindex="0" aria-label="メモリのダンプ"><div id="sizer"></div></div>
+      <div class="dim" id="dump-note">* はまだ書いていない範囲。薄い値も、まだ書いていない語</div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div id="console" aria-live="polite" aria-label="入出力"></div>
+  <form id="input-form">
+    <label for="input">入力</label>
+    <input id="input" autocomplete="off">
+    <button>送る</button>
+    <button type="button" id="eof" title="ファイルの終わりを知らせる（長さに -1 が入る）">EOF</button>
+  </form>
+</footer>
+
+<div id="balloon" role="tooltip" hidden></div>
+<div id="completion" hidden></div>
+<dialog id="reference" aria-label="リファレンス"></dialog>
+<script>"use strict";
+(() => {
+  // src/core/charset.ts
+  var KANA_FIRST = 161;
+  var KANA_LAST = 223;
+  var KANA_UNICODE_FIRST = 65377;
+  function encodeChar(ch) {
+    const code = ch.codePointAt(0);
+    if (code === void 0) return null;
+    if (ch === "¥") return 92;
+    if (ch === "‾") return 126;
+    if (code >= 32 && code <= 126) return code;
+    const kana = code - KANA_UNICODE_FIRST + KANA_FIRST;
+    if (kana >= KANA_FIRST && kana <= KANA_LAST) return kana;
+    return null;
+  }
+  function decodeChar(code) {
+    if (code === 92) return "¥";
+    if (code >= 32 && code <= 126) return String.fromCharCode(code);
+    if (code >= KANA_FIRST && code <= KANA_LAST) {
+      return String.fromCharCode(code - KANA_FIRST + KANA_UNICODE_FIRST);
+    }
+    return null;
+  }
+  function encodeText(text) {
+    const codes = [];
+    for (const ch of text) {
+      const code = encodeChar(ch);
+      if (code === null) return { invalid: ch };
+      codes.push(code);
+    }
+    return { codes };
+  }
+
+  // src/core/spec.ts
+  function def(op, name, form, eaUse, fr, group, title) {
+    const length = form === "r,adr,x" || form === "adr,x" ? 2 : 1;
+    return { op, name, form, length, eaUse, fr, group, title };
+  }
+  var INSTRUCTIONS = [
+    def(0, "NOP", "none", "none", "-", "その他", "何もしない"),
+    def(16, "LD", "r,adr,x", "read", "o*1", "転送", "ロード"),
+    def(17, "ST", "r,adr,x", "write", "-", "転送", "ストア"),
+    def(18, "LAD", "r,adr,x", "value", "-", "転送", "ロードアドレス"),
+    def(20, "LD", "r1,r2", "none", "o*1", "転送", "ロード"),
+    def(32, "ADDA", "r,adr,x", "read", "o", "計算", "算術加算"),
+    def(33, "SUBA", "r,adr,x", "read", "o", "計算", "算術減算"),
+    def(34, "ADDL", "r,adr,x", "read", "o", "計算", "論理加算"),
+    def(35, "SUBL", "r,adr,x", "read", "o", "計算", "論理減算"),
+    def(36, "ADDA", "r1,r2", "none", "o", "計算", "算術加算"),
+    def(37, "SUBA", "r1,r2", "none", "o", "計算", "算術減算"),
+    def(38, "ADDL", "r1,r2", "none", "o", "計算", "論理加算"),
+    def(39, "SUBL", "r1,r2", "none", "o", "計算", "論理減算"),
+    def(48, "AND", "r,adr,x", "read", "o*1", "計算", "論理積"),
+    def(49, "OR", "r,adr,x", "read", "o*1", "計算", "論理和"),
+    def(50, "XOR", "r,adr,x", "read", "o*1", "計算", "排他的論理和"),
+    def(52, "AND", "r1,r2", "none", "o*1", "計算", "論理積"),
+    def(53, "OR", "r1,r2", "none", "o*1", "計算", "論理和"),
+    def(54, "XOR", "r1,r2", "none", "o*1", "計算", "排他的論理和"),
+    def(64, "CPA", "r,adr,x", "read", "o*1", "比較と分岐", "算術比較"),
+    def(65, "CPL", "r,adr,x", "read", "o*1", "比較と分岐", "論理比較"),
+    def(68, "CPA", "r1,r2", "none", "o*1", "比較と分岐", "算術比較"),
+    def(69, "CPL", "r1,r2", "none", "o*1", "比較と分岐", "論理比較"),
+    def(80, "SLA", "r,adr,x", "count", "o*2", "計算", "算術左シフト"),
+    def(81, "SRA", "r,adr,x", "count", "o*2", "計算", "算術右シフト"),
+    def(82, "SLL", "r,adr,x", "count", "o*2", "計算", "論理左シフト"),
+    def(83, "SRL", "r,adr,x", "count", "o*2", "計算", "論理右シフト"),
+    def(97, "JMI", "adr,x", "jump", "-", "比較と分岐", "負分岐"),
+    def(98, "JNZ", "adr,x", "jump", "-", "比較と分岐", "非零分岐"),
+    def(99, "JZE", "adr,x", "jump", "-", "比較と分岐", "零分岐"),
+    def(100, "JUMP", "adr,x", "jump", "-", "比較と分岐", "無条件分岐"),
+    def(101, "JPL", "adr,x", "jump", "-", "比較と分岐", "正分岐"),
+    def(102, "JOV", "adr,x", "jump", "-", "比較と分岐", "オーバフロー分岐"),
+    def(112, "PUSH", "adr,x", "value", "-", "スタックと呼び出し", "プッシュ"),
+    def(113, "POP", "r", "none", "-", "スタックと呼び出し", "ポップ"),
+    def(128, "CALL", "adr,x", "jump", "-", "スタックと呼び出し", "コール"),
+    def(129, "RET", "none", "none", "-", "スタックと呼び出し", "リターン"),
+    def(240, "SVC", "adr,x", "service", "-", "その他", "スーパバイザコール")
+  ];
+  var byOp = new Map(INSTRUCTIONS.map((d) => [d.op, d]));
+  function findByOp(op) {
+    return byOp.get(op);
+  }
+  function findByName(name) {
+    return INSTRUCTIONS.filter((d) => d.name === name);
+  }
+  var DEFAULT_ORIGIN = 4096;
+  var UNWRITTEN = 52685;
+  var OS_ADDRESS = 65280;
+  var PROGRAM_LIMIT = OS_ADDRESS - 256;
+  var SVC_IN = 1;
+  var SVC_OUT = 2;
+  var IN_BUFFER_WORDS = 256;
+  function hex4(value) {
+    return (value & 65535).toString(16).toUpperCase().padStart(4, "0");
+  }
+  function bin16(value) {
+    return (value & 65535).toString(2).padStart(16, "0");
+  }
+  function toSigned(value) {
+    return value & 32768 ? value - 65536 : value;
+  }
+
+  // src/core/assembler.ts
+  var LABEL = /^[A-Z][A-Z0-9]{0,7}$/;
+  var REGISTER = /^GR[0-7]$/;
+  var DECIMAL = /^-?[0-9]+$/;
+  var HEX = /^#[0-9A-F]{4}$/;
+  var NO_OPERAND = /* @__PURE__ */ new Set(["END", "RPUSH", "RPOP", "NOP", "RET"]);
+  var LineError = class extends Error {
+  };
+  function isBlank(ch) {
+    return ch === " " || ch === "	";
+  }
+  function checkLabel(label) {
+    if (REGISTER.test(label)) throw new LineError(`${label} は予約語なのでラベルに使えない`);
+    if (!LABEL.test(label)) {
+      throw new LineError(`ラベル「${label}」が不正。英大文字で始まる英大文字・数字の 1〜8 文字で書く`);
+    }
+  }
+  function scanOperands(text) {
+    const parts = [];
+    let current = "";
+    let quoted = false;
+    for (const ch of text) {
+      if (ch === "'") quoted = !quoted;
+      if (!quoted && isBlank(ch)) break;
+      if (!quoted && ch === ",") {
+        parts.push(current);
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    if (quoted) throw new LineError("文字定数のアポストロフィが閉じていない");
+    parts.push(current);
+    if (parts.some((p) => p === "")) {
+      throw new LineError("オペランドが空。コンマの前後に空白は書けない（空白から後ろはコメントになる）");
+    }
+    return parts;
+  }
+  function parseLine(text) {
+    const trimmed = text.replace(/^[ \t]+/, "");
+    if (trimmed === "") return "blank";
+    if (trimmed.startsWith(";")) return "comment";
+    let pos = 0;
+    const word = () => {
+      const from = pos;
+      while (pos < text.length && !isBlank(text[pos])) pos++;
+      return text.slice(from, pos);
+    };
+    const skip = () => {
+      while (isBlank(text[pos])) pos++;
+    };
+    const label = isBlank(text[0]) ? null : word();
+    skip();
+    const code = word();
+    skip();
+    const rest = text.slice(pos);
+    if (`${label ?? ""}${code}`.includes("　")) throw new LineError("全角の空白がある。半角の空白で区切る");
+    if (label !== null) checkLabel(label);
+    if (code === "" || code.startsWith(";")) {
+      throw new LineError("命令コードがない。ラベルだけの行は書けない（番地に名前だけ付けるなら DS 0 を使う）");
+    }
+    if (NO_OPERAND.has(code)) {
+      if (rest !== "" && !rest.startsWith(";")) {
+        throw new LineError(`${code} はオペランドをとらない。コメントは ; から書く`);
+      }
+      return { label, code, operands: [] };
+    }
+    const operands = rest === "" || rest.startsWith(";") ? [] : scanOperands(rest);
+    return { label, code, operands };
+  }
+  function parseString(text) {
+    const body = text.slice(1, -1);
+    if (text.length < 2 || !text.endsWith("'") || /'/.test(body.replaceAll("''", ""))) {
+      throw new LineError(`文字定数 ${text} が不正。アポストロフィ自体は 2 個続けて書く`);
+    }
+    const encoded = encodeText(body.replaceAll("''", "'"));
+    if ("invalid" in encoded) {
+      throw new LineError(`「${encoded.invalid}」は文字の符号表（JIS X 0201）にない`);
+    }
+    if (encoded.codes.length === 0) throw new LineError("文字定数は 1 文字以上必要");
+    return encoded.codes;
+  }
+  function parseDecimal(text) {
+    return Number(BigInt.asUintN(16, BigInt(text)));
+  }
+  function parseHex(text) {
+    if (!HEX.test(text)) throw new LineError(`16進定数 ${text} が不正。# に続けて 4 桁（0〜9、A〜F）で書く`);
+    return Number.parseInt(text.slice(1), 16);
+  }
+  function parseConstant(text, allowLabel) {
+    if (text.startsWith("'")) return parseString(text);
+    if (text.startsWith("#")) return [parseHex(text)];
+    if (DECIMAL.test(text)) return [parseDecimal(text)];
+    if (!allowLabel) throw new LineError(`リテラル =${text} が不正。10進・16進・文字定数だけを書ける`);
+    checkLabel(text);
+    return [{ label: text }];
+  }
+  var NOTHING = "メモリには何も残らない";
+  var Assembler = class {
+    origin;
+    errors = [];
+    labels = /* @__PURE__ */ new Map();
+    items = [];
+    literals = [];
+    location;
+    name = "";
+    startLabel = null;
+    startLine = 0;
+    ended = false;
+    constructor(origin) {
+      this.origin = origin;
+      this.location = origin;
+    }
+    emit(line, text, kind, words = [], reserved = 0, note = "") {
+      this.items.push({ line, text, kind, words, reserved, note, address: this.location });
+      this.location += words.length + reserved;
+    }
+    define(label) {
+      if (label === null) return;
+      if (this.labels.has(label) || label === this.name) throw new LineError(`ラベル ${label} が二重に定義されている`);
+      this.labels.set(label, this.location);
+    }
+    address(line, text) {
+      if (text.startsWith("=")) {
+        const constant = text.slice(1);
+        const words = parseConstant(constant, false);
+        const key = `=${this.literals.length}`;
+        this.literals.push({ line, text: constant, words, key });
+        return { label: key };
+      }
+      if (text.startsWith("'")) throw new LineError("アドレスに文字定数は書けない（リテラルなら = を付ける）");
+      if (REGISTER.test(text)) throw new LineError(`${text} の位置にはアドレスが必要`);
+      if (DECIMAL.test(text) && (Number(text) < -32768 || Number(text) > 65535)) {
+        throw new LineError(`アドレス ${text} は 16 ビットに収まらない（0〜65535）`);
+      }
+      return parseConstant(text, true)[0];
+    }
+    register(text) {
+      if (text === void 0 || !REGISTER.test(text)) {
+        throw new LineError(`「${text ?? ""}」の位置には GR0〜GR7 が必要`);
+      }
+      return Number(text[2]);
+    }
+    index(text) {
+      if (text === void 0) return 0;
+      const n = this.register(text);
+      if (n === 0) throw new LineError("GR0 は指標レジスタに使えない（GR1〜GR7）");
+      return n;
+    }
+    machine(line, code, ops) {
+      const candidates = findByName(code);
+      if (candidates.length === 0) throw new LineError(`命令コード「${code}」は存在しない`);
+      const pick = (form) => candidates.find((d) => d.form === form);
+      const count = (min, max) => {
+        if (ops.length < min || ops.length > max) {
+          throw new LineError(`${code} のオペランドの数が合わない（${ops.length} 個）`);
+        }
+      };
+      const first = (d, high, low) => d.op << 8 | high << 4 | low;
+      const none = pick("none");
+      if (none) return [first(none, 0, 0)];
+      const single = pick("r");
+      if (single) {
+        count(1, 1);
+        return [first(single, this.register(ops[0]), 0)];
+      }
+      const jump = pick("adr,x");
+      if (jump) {
+        count(1, 2);
+        return [first(jump, 0, this.index(ops[1])), this.address(line, ops[0])];
+      }
+      count(2, 3);
+      const r = this.register(ops[0]);
+      const registers = pick("r1,r2");
+      if (registers && ops.length === 2 && REGISTER.test(ops[1])) {
+        return [first(registers, r, this.register(ops[1]))];
+      }
+      const memory2 = pick("r,adr,x");
+      return [first(memory2, r, this.index(ops[2])), this.address(line, ops[1])];
+    }
+    macro(line, code, ops, text) {
+      let lines;
+      if (code === "IN" || code === "OUT") {
+        if (ops.length !== 2) throw new LineError(`${code} は「領域,文字長領域」の 2 つのラベルが必要`);
+        ops.forEach(checkLabel);
+        lines = [
+          "PUSH 0,GR1",
+          "PUSH 0,GR2",
+          `LAD GR1,${ops[0]}`,
+          `LAD GR2,${ops[1]}`,
+          `SVC ${code === "IN" ? SVC_IN : SVC_OUT}`,
+          "POP GR2",
+          "POP GR1"
+        ];
+      } else if (code === "RPUSH") {
+        lines = [1, 2, 3, 4, 5, 6, 7].map((n) => `PUSH 0,GR${n}`);
+      } else if (code === "RPOP") {
+        lines = [7, 6, 5, 4, 3, 2, 1].map((n) => `POP GR${n}`);
+      } else {
+        return false;
+      }
+      this.emit(line, text, "macro", [], 0, `この行自体は残らない。下の ${lines.length} 命令に展開される`);
+      for (const expanded of lines) {
+        const [name, operand] = expanded.split(" ");
+        this.emit(line, expanded, "expansion", this.machine(line, name, operand.split(",")), 0, `${code} の展開`);
+      }
+      return true;
+    }
+    literalPool() {
+      for (const lit of this.literals) {
+        this.labels.set(lit.key, this.location);
+        this.emit(lit.line, `DC ${lit.text}`, "literal", lit.words, 0, `${lit.line} 行目の =${lit.text} から生成`);
+      }
+    }
+    statement(line, text) {
+      const parsed = parseLine(text);
+      if (parsed === "blank" || parsed === "comment") {
+        this.emit(line, text, parsed, [], 0, parsed === "comment" ? NOTHING : "");
+        return;
+      }
+      const { label, code, operands } = parsed;
+      if (this.ended) throw new LineError("END より後ろに命令は書けない（1 つのソースに 1 プログラム）");
+      if (code === "START") {
+        if (this.startLine !== 0) throw new LineError("START が 2 つある（1 つのソースに 1 プログラム）");
+        this.startLine = line;
+        if (label === null) throw new LineError("START にはラベル（プログラムの入口名）が必要");
+        if (operands.length > 1) throw new LineError("START のオペランドは実行開始番地のラベル 1 つだけ");
+        this.name = label;
+        if (operands[0] !== void 0) {
+          checkLabel(operands[0]);
+          this.startLabel = operands[0];
+        }
+        this.emit(line, text, "start", [], 0, NOTHING);
+        return;
+      }
+      if (this.startLine === 0) {
+        this.startLine = line;
+        this.errors.push({ line, message: "プログラムの先頭に START がない" });
+      }
+      if (code === "END") {
+        if (label !== null) throw new LineError("END にラベルは付けられない");
+        this.literalPool();
+        this.ended = true;
+        this.emit(line, text, "end", [], 0, NOTHING);
+        return;
+      }
+      this.define(label);
+      if (code === "DS") {
+        if (operands.length !== 1 || !/^[0-9]+$/.test(operands[0])) {
+          throw new LineError("DS には語数を 0 以上の 10 進数で書く");
+        }
+        const size = Number(operands[0]);
+        if (size > 65536) throw new LineError("DS の語数が主記憶の容量（65536 語）を超えている");
+        const note = size === 0 ? `領域も確保しない。${NOTHING}${label ? "（ラベルは有効）" : ""}` : `${size} 語の場所を空けるだけ。値は書かない`;
+        this.emit(line, text, "ds", [], size, note);
+        return;
+      }
+      if (code === "DC") {
+        if (operands.length === 0) throw new LineError("DC には定数が必要");
+        const words = operands.flatMap((o) => parseConstant(o, true));
+        this.emit(line, text, "dc", words, 0, "命令ではない。値をここに置くだけ");
+        return;
+      }
+      if (this.macro(line, code, operands, text)) return;
+      this.emit(line, text, "machine", this.machine(line, code, operands));
+    }
+    guard(line, action2) {
+      try {
+        action2();
+      } catch (e) {
+        if (!(e instanceof LineError)) throw e;
+        this.errors.push({ line, message: e.message });
+      }
+    }
+    assemble(source2) {
+      const lines = source2.replace(/\r\n?/g, "\n").split("\n");
+      lines.forEach((text, i) => this.guard(i + 1, () => this.statement(i + 1, text)));
+      if (this.startLine === 0) this.errors.push({ line: 1, message: "START がない" });
+      if (!this.ended) this.errors.push({ line: lines.length, message: "END がない" });
+      if (this.location > PROGRAM_LIMIT) {
+        this.errors.push({ line: lines.length, message: "プログラムが大きすぎて主記憶のプログラム用の範囲に収まらない" });
+      }
+      let start = this.origin;
+      if (this.startLabel !== null) {
+        const address = this.labels.get(this.startLabel);
+        if (address === void 0) {
+          this.errors.push({ line: this.startLine, message: `実行開始番地 ${this.startLabel} が定義されていない` });
+        } else {
+          start = address;
+        }
+      }
+      if (this.name !== "") this.labels.set(this.name, start);
+      const image = [];
+      const listing = [];
+      for (const item of this.items) {
+        const words = item.words.map((w) => {
+          if (typeof w === "number") return w;
+          const address = this.labels.get(w.label);
+          if (address === void 0) {
+            this.errors.push({ line: item.line, message: `ラベル ${w.label} が定義されていない（別プログラムとの連係は未対応）` });
+            return 0;
+          }
+          return address;
+        });
+        for (const w of words) image.push(w);
+        for (let i = 0; i < item.reserved; i++) image.push(null);
+        const occupies = words.length + item.reserved > 0;
+        listing.push({
+          line: item.line,
+          text: item.text,
+          kind: item.kind,
+          words,
+          reserved: item.reserved,
+          note: item.note,
+          // リテラルの番地は名前を持たないので、ラベルには数えない。
+          fromLabel: item.words.map((w) => typeof w !== "number" && !w.label.startsWith("=")),
+          address: occupies ? item.address : null
+        });
+      }
+      if (this.errors.length > 0) {
+        return { ok: false, errors: this.errors.toSorted((a, b) => a.line - b.line) };
+      }
+      const labels2 = new Map([...this.labels].filter(([name]) => !name.startsWith("=")));
+      return { ok: true, program: { name: this.name, origin: this.origin, start, image, labels: labels2, listing } };
+    }
+  };
+  function assemble(source2, options = {}) {
+    return new Assembler(options.origin ?? DEFAULT_ORIGIN).assemble(source2);
+  }
+
+  // src/core/machine.ts
+  var EOF = /* @__PURE__ */ Symbol("eof");
+  function arithmetic(value) {
+    return { value: value & 65535, of: value < -32768 || value > 32767 ? 1 : 0 };
+  }
+  function logical(value) {
+    return { value: value & 65535, of: value < 0 || value > 65535 ? 1 : 0 };
+  }
+  function shift(name, start, count) {
+    const out = [];
+    let v = start;
+    for (let i = 0; i < Math.min(count, 17); i++) {
+      const sign = v & 32768;
+      switch (name) {
+        case "SLA":
+          out.push(v >> 14 & 1);
+          v = sign | v << 1 & 32767;
+          break;
+        case "SRA":
+          out.push(v & 1);
+          v = sign | v >> 1;
+          break;
+        case "SLL":
+          out.push(v >> 15);
+          v = v << 1 & 65535;
+          break;
+        default:
+          out.push(v & 1);
+          v >>= 1;
+      }
+    }
+    return { value: v, of: out.at(-1) ?? 0, out };
+  }
+  var Machine = class {
+    gr = new Uint16Array(8);
+    mem = new Uint16Array(65536).fill(UNWRITTEN);
+    /** 一度でも書かれた番地は 1。値が CDCD かどうかでは、本当に CDCD を書いた場所と区別できない。 */
+    written = new Uint8Array(65536);
+    sp;
+    pr;
+    flags = { of: 0, sf: 0, zf: 0 };
+    status = { kind: "ready" };
+    /** 実行中、または直前に終わった命令。 */
+    record = null;
+    /** 完了した命令の数。 */
+    steps = 0;
+    output = [];
+    input = [];
+    pending = { a: 0, b: 0 };
+    constructor(init2) {
+      for (const [address, value] of init2.memory ?? []) this.store(address, value);
+      for (const [n, value] of Object.entries(init2.gr ?? {})) this.gr[Number(n)] = value;
+      for (const line of init2.input ?? []) {
+        const invalid = this.provideInput(line);
+        if (invalid !== null) throw new Error(`入力の「${invalid}」は文字の符号表にない`);
+      }
+      this.sp = OS_ADDRESS - 1;
+      this.store(this.sp, OS_ADDRESS);
+      this.pr = init2.start;
+    }
+    store(address, value) {
+      this.mem[address] = value;
+      this.written[address] = 1;
+    }
+    get midInstruction() {
+      return this.record !== null && this.record.stage !== "execute";
+    }
+    get finished() {
+      return this.status.kind === "halted" || this.status.kind === "error";
+    }
+    /** 1 レコードを入力待ち行列に入れる。符号化できない文字があれば、入れずにその文字を返す。 */
+    provideInput(line) {
+      const encoded = encodeText(line);
+      if ("invalid" in encoded) return encoded.invalid;
+      this.input.push(encoded.codes);
+      this.wake();
+      return null;
+    }
+    provideEof() {
+      this.input.push(EOF);
+      this.wake();
+    }
+    wake() {
+      if (this.status.kind === "waiting-input") this.status = { kind: "ready" };
+    }
+    /** 1 段階だけ進める。進めたら true。 */
+    advance() {
+      if (this.status.kind !== "ready") return false;
+      if (!this.midInstruction) return this.fetch();
+      if (this.record.stage === "fetch") {
+        this.operand(this.record);
+        return true;
+      }
+      return this.execute(this.record);
+    }
+    /** 実行中の命令を終わらせる。命令の境目にいれば次の 1 命令を実行する。 */
+    step() {
+      const before2 = this.steps;
+      while (this.steps === before2) if (!this.advance()) return false;
+      return true;
+    }
+    /** 終了・入力待ち・上限のいずれかまで実行する。上限に達したら false。 */
+    run(maxSteps) {
+      for (let i = 0; i < maxSteps; i++) if (!this.step()) return true;
+      return this.status.kind !== "ready";
+    }
+    fail(message) {
+      this.status = { kind: "error", message };
+      return false;
+    }
+    fetch() {
+      const address = this.pr;
+      const word = this.mem[address];
+      const def2 = findByOp(word >> 8) ?? null;
+      const record = {
+        address,
+        stage: "fetch",
+        fetched: [{ address, value: word, by: "cpu" }],
+        def: def2,
+        r: word >> 4 & 15,
+        x: word & 15,
+        ea: null,
+        reads: [],
+        writes: [],
+        changes: [],
+        flows: [],
+        branch: null,
+        shiftedOut: null,
+        notes: []
+      };
+      this.record = record;
+      if (def2 === null) {
+        return this.fail(`${hex4(address)} 番地の語 ${hex4(word)} は、対応する命令がない（OP=${hex4(word).slice(0, 2)}）`);
+      }
+      const usesR = def2.form === "r" || def2.form === "r1,r2" || def2.form === "r,adr,x";
+      const usesX = def2.form === "r1,r2" || def2.length === 2;
+      if (usesR && record.r > 7 || usesX && record.x > 7) {
+        return this.fail(`${hex4(address)} 番地の語 ${hex4(word)} は、存在しないレジスタを指定している（GR は 0〜7）`);
+      }
+      if (def2.length === 2) {
+        const second = address + 1 & 65535;
+        record.fetched.push({ address: second, value: this.mem[second], by: "cpu" });
+      }
+      this.pr = address + def2.length & 65535;
+      return true;
+    }
+    read(record, address) {
+      const value = this.mem[address];
+      record.reads.push({ address, value, by: "cpu" });
+      return value;
+    }
+    operand(record) {
+      const def2 = record.def;
+      record.stage = "operand";
+      if (def2.length === 2) {
+        const adr = record.fetched[1].value;
+        const index = record.x === 0 ? null : { n: record.x, value: this.gr[record.x] };
+        const sum = adr + (index?.value ?? 0);
+        record.ea = { adr, index, address: sum & 65535, wrapped: sum > 65535 };
+      }
+      const ea = record.ea?.address ?? 0;
+      let b = ea;
+      if (def2.form === "r1,r2") b = this.gr[record.x];
+      else if (def2.eaUse === "read") b = this.read(record, ea);
+      else if (def2.name === "POP" || def2.name === "RET") b = this.read(record, this.sp);
+      this.pending = { a: this.gr[record.r & 7], b };
+    }
+    // ---- 実行・書き戻し ----
+    current(place) {
+      switch (place.kind) {
+        case "gr":
+          return this.gr[place.n];
+        case "sp":
+          return this.sp;
+        case "pr":
+          return this.pr;
+        case "fr":
+          return this.flags.of << 2 | this.flags.sf << 1 | this.flags.zf;
+        default:
+          return this.mem[place.address];
+      }
+    }
+    write(record, place, value, by = "cpu") {
+      const before2 = this.current(place);
+      switch (place.kind) {
+        case "gr":
+          this.gr[place.n] = value;
+          break;
+        case "sp":
+          this.sp = value;
+          break;
+        case "pr":
+          this.pr = value;
+          break;
+        case "fr":
+          this.flags = { of: value >> 2, sf: value >> 1 & 1, zf: value & 1 };
+          break;
+        default:
+          this.store(place.address, value);
+          record.writes.push({ address: place.address, value, by });
+      }
+      record.changes.push({ place, before: before2, after: value, by });
+    }
+    setFlags(record, of, sf, zf) {
+      this.write(record, { kind: "fr" }, of << 2 | sf << 1 | zf);
+    }
+    /** 演算結果をレジスタに入れ、SF・ZF を結果の語から決める（1.1(5)）。 */
+    result(record, { value, of }) {
+      this.write(record, { kind: "gr", n: record.r }, value);
+      this.setFlags(record, of, value >> 15, value === 0 ? 1 : 0);
+    }
+    /** 実効アドレスの値そのものの出所。指標がなければ命令の中の番地部だけ。 */
+    addressSources(record) {
+      const sources = [{ kind: "adr-field", address: record.fetched[1].address }];
+      if (record.x !== 0) sources.push({ kind: "gr", n: record.x });
+      return sources;
+    }
+    jump(record, condition, taken) {
+      record.branch = { condition, taken };
+      if (!taken) return;
+      this.write(record, { kind: "pr" }, record.ea.address);
+      record.flows.push({ sources: this.addressSources(record), destination: { kind: "pr" } });
+    }
+    push(record, value, sources) {
+      this.write(record, { kind: "sp" }, this.sp - 1 & 65535);
+      const top = { kind: "mem", address: this.sp };
+      this.write(record, top, value);
+      record.flows.push({ sources, destination: top });
+    }
+    pop(record, destination) {
+      const top = { kind: "mem", address: this.sp };
+      this.write(record, destination, this.pending.b);
+      this.write(record, { kind: "sp" }, this.sp + 1 & 65535);
+      record.flows.push({ sources: [top], destination });
+    }
+    execute(record) {
+      const def2 = record.def;
+      const { a, b } = this.pending;
+      const { of, sf, zf } = this.flags;
+      const target = { kind: "gr", n: record.r };
+      const source2 = def2.form === "r1,r2" ? { kind: "gr", n: record.x } : { kind: "mem", address: record.ea?.address ?? 0 };
+      const compute = (alu) => {
+        this.result(record, alu);
+        record.flows.push({ sources: [target, source2], destination: target });
+      };
+      const compare = (left, right) => {
+        this.setFlags(record, 0, left < right ? 1 : 0, left === right ? 1 : 0);
+        record.flows.push({ sources: [target, source2], destination: { kind: "fr" } });
+      };
+      switch (def2.name) {
+        case "NOP":
+          break;
+        case "LD":
+          this.result(record, { value: b, of: 0 });
+          record.flows.push({ sources: [source2], destination: target });
+          break;
+        case "ST":
+          this.write(record, source2, a);
+          record.flows.push({ sources: [target], destination: source2 });
+          break;
+        case "LAD":
+          this.write(record, target, b);
+          record.flows.push({ sources: this.addressSources(record), destination: target });
+          break;
+        case "ADDA":
+          compute(arithmetic(toSigned(a) + toSigned(b)));
+          break;
+        case "SUBA":
+          compute(arithmetic(toSigned(a) - toSigned(b)));
+          break;
+        case "ADDL":
+          compute(logical(a + b));
+          break;
+        case "SUBL":
+          compute(logical(a - b));
+          break;
+        case "AND":
+          compute({ value: a & b, of: 0 });
+          break;
+        case "OR":
+          compute({ value: a | b, of: 0 });
+          break;
+        case "XOR":
+          compute({ value: a ^ b, of: 0 });
+          break;
+        case "CPA":
+          compare(toSigned(a), toSigned(b));
+          break;
+        case "CPL":
+          compare(a, b);
+          break;
+        case "SLA":
+        case "SRA":
+        case "SLL":
+        case "SRL": {
+          const shifted = shift(def2.name, a, b);
+          this.result(record, shifted);
+          record.shiftedOut = shifted.out;
+          record.flows.push({ sources: [target], destination: target });
+          if (b === 0) record.notes.push("0 ビットのシフトの OF は仕様書で決まらない。この処理系では 0 にしている");
+          break;
+        }
+        case "JMI":
+          this.jump(record, "SF = 1", sf === 1);
+          break;
+        case "JNZ":
+          this.jump(record, "ZF = 0", zf === 0);
+          break;
+        case "JZE":
+          this.jump(record, "ZF = 1", zf === 1);
+          break;
+        case "JPL":
+          this.jump(record, "SF = 0 かつ ZF = 0", sf === 0 && zf === 0);
+          break;
+        case "JOV":
+          this.jump(record, "OF = 1", of === 1);
+          break;
+        case "JUMP":
+          this.jump(record, "無条件", true);
+          break;
+        case "PUSH":
+          this.push(record, b, this.addressSources(record));
+          break;
+        case "POP":
+          this.pop(record, target);
+          break;
+        case "CALL":
+          this.push(record, this.pr, [{ kind: "pr" }]);
+          this.jump(record, "無条件", true);
+          break;
+        case "RET":
+          this.pop(record, { kind: "pr" });
+          break;
+        case "SVC":
+          if (!this.service(record, b)) return false;
+          break;
+        default:
+          throw new Error(`未実装の命令: ${def2.name}`);
+      }
+      record.stage = "execute";
+      this.steps++;
+      if (this.pr === OS_ADDRESS) {
+        this.status = def2.name === "RET" ? { kind: "halted" } : { kind: "error", message: `RET ではなく ${def2.name} によって OS の番地 ${hex4(OS_ADDRESS)} に入った` };
+      }
+      return true;
+    }
+    /** IN／OUT の展開が使う SVC。GR1 = 領域の番地、GR2 = 文字長領域の番地（参考資料 2 の展開例）。 */
+    service(record, code) {
+      const buffer = this.gr[1];
+      const lengthAt = this.gr[2];
+      if (code === SVC_IN) {
+        const line = this.input.shift();
+        if (line === void 0) {
+          this.status = { kind: "waiting-input" };
+          return false;
+        }
+        if (line === EOF) {
+          this.write(record, { kind: "mem", address: lengthAt }, 65535, "os");
+        } else {
+          const stored = line.slice(0, IN_BUFFER_WORDS);
+          stored.forEach((c, i) => this.write(record, { kind: "mem", address: buffer + i & 65535 }, c, "os"));
+          this.write(record, { kind: "mem", address: lengthAt }, stored.length, "os");
+        }
+      } else if (code === SVC_OUT) {
+        const read = (address) => {
+          const value = this.mem[address];
+          record.reads.push({ address, value, by: "os" });
+          return value;
+        };
+        const length = read(lengthAt);
+        if (length > 32767) return this.fail(`OUT の文字長が負の値になっている（${hex4(length)}）`);
+        const codes = [];
+        for (let i = 0; i < length; i++) codes.push(read(buffer + i & 65535) & 255);
+        this.output.push({ codes, text: codes.map((c) => decodeChar(c) ?? ".").join("") });
+      } else {
+        return this.fail(`SVC ${code} は定義されていない（使えるのは ${SVC_IN}: 入力、${SVC_OUT}: 出力）`);
+      }
+      record.notes.push("仕様上、SVC の後の GR と FR は不定。この処理系ではたまたま変わらないだけなので、当てにしない");
+      return true;
+    }
+  };
+
+  // src/core/object.ts
+  var HEADER = /^;\s*origin=([0-9A-F]{4})\s+start=([0-9A-F]{4})\s*$/im;
+  function readHeader(text) {
+    const match = HEADER.exec(text);
+    return match && { origin: Number.parseInt(match[1], 16), start: Number.parseInt(match[2], 16) };
+  }
+  function parseWords(text, origin) {
+    const tokens = text.replace(/;.*$/gm, "").split(/\s+/).filter(Boolean);
+    const bad = tokens.find((t) => !/^[0-9a-f]{4}$/i.test(t));
+    if (bad !== void 0) {
+      throw new Error(`「${bad}」は 16進 4 桁ではない。1 語はいつも 16 ビットなので、3 なら 0003 と書く`);
+    }
+    if (tokens.length === 0) throw new Error("語が 1 つもない");
+    if (origin + tokens.length > PROGRAM_LIMIT) {
+      throw new Error(`${hex4(PROGRAM_LIMIT)} 番地以降はスタックと OS が使うので書けない`);
+    }
+    return tokens.map((t) => Number.parseInt(t, 16));
+  }
+  function parseObject(text) {
+    const { origin, start } = readHeader(text) ?? { origin: DEFAULT_ORIGIN, start: DEFAULT_ORIGIN };
+    return { origin, start, words: parseWords(text, origin) };
+  }
+
+  // src/ui/reference.ts
+  var SYMBOLS = [
+    { name: "r, r1, r2", meaning: "レジスタ。GR0〜GR7", used: /\br[12]?\b/ },
+    { name: "adr", meaning: "ラベル、10進、#16進、=定数 のどれか", used: /\badr\b/ },
+    { name: "x", meaning: "指標にするレジスタ。GR1〜GR7（GR0 は使えない）", used: /\bx\b/ },
+    { name: "[ ]", meaning: "省略できる", used: /\[/ },
+    { name: "番地", meaning: "adr と x の値を足したもの。x がなければ adr そのもの", used: /番地(?!\])/ },
+    { name: "(番地)", meaning: "その番地にある値", used: /\(番地\)/ },
+    { name: "(SP)", meaning: "SP が指す番地にある値", used: /\(SP\)/ },
+    { name: "定数", meaning: "10進、#16進（4桁）、'文字列'、ラベル のどれか", used: /定数\[/ }
+  ];
+  function symbolsOf(entry) {
+    if (entry.kind === "register") return [];
+    const text = entry.usages.map((u) => `${u.operands} ${u.effect}`).join(" ");
+    return SYMBOLS.filter((s) => s.used.test(entry.kind === "machine" ? text : entry.usages[0].operands));
+  }
+  var slotsOf = (operands) => operands.match(/[^,[\].]+/g) ?? [];
+  function slotMeaning(entry, slot) {
+    return SYMBOLS.find((s) => s.name.split(", ").includes(slot))?.meaning ?? entry.notes.find((n) => n.includes(slot)) ?? "";
+  }
+  function operandNotes(entry) {
+    const text = entry.usages.map((u) => u.operands).join(" ");
+    const symbols = SYMBOLS.filter((s) => s.used.test(text)).map(({ name, meaning }) => ({ name, meaning }));
+    const own = [...new Set(slotsOf(text.replace(" ", ",")))].filter((slot) => !SYMBOLS.some((s) => s.name.split(", ").includes(slot))).map((slot) => ({ name: slot, meaning: slotMeaning(entry, slot) }));
+    return [...own, ...symbols].filter((n, i, all) => all.findIndex((o) => o.meaning === n.meaning) === i);
+  }
+  function frEffect(def2) {
+    if (def2.name === "SVC") return { of: "undefined", sfzf: "undefined" };
+    if (def2.fr === "-") return { of: "keep", sfzf: "keep" };
+    const sfzf = def2.name === "CPA" || def2.name === "CPL" ? "compare" : "result";
+    if (def2.fr === "o*1") return { of: "zero", sfzf };
+    if (def2.fr === "o*2") return { of: "last-bit", sfzf };
+    return { of: def2.name.endsWith("L") ? "unsigned-range" : "signed-range", sfzf };
+  }
+  var UNDEFINED_FR = "不定（元の値が残るとは限らない）";
+  function frText(def2) {
+    const { of, sfzf } = frEffect(def2);
+    if (of === "keep") return "変わらない";
+    if (of === "undefined") return UNDEFINED_FR;
+    const ofText = {
+      zero: "OF は 0",
+      "signed-range": "結果が -32768〜32767 に収まらなければ OF=1",
+      "unsigned-range": "結果が 0〜65535 に収まらなければ OF=1",
+      "last-bit": "OF は最後に押し出されたビット"
+    }[of];
+    return `${ofText}。${sfzf === "compare" ? "左が小さければ SF=1、等しければ ZF=1" : "SF は結果の左端のビット。0 なら ZF=1"}`;
+  }
+  var JUMP_CONDITIONS = {
+    JPL: { SF: 0, ZF: 0 },
+    JMI: { SF: 1 },
+    JNZ: { ZF: 0 },
+    JZE: { ZF: 1 },
+    JOV: { OF: 1 }
+  };
+  var conditionText = (name) => Object.entries(JUMP_CONDITIONS[name]).map(([flag, v]) => `${flag}=${v}`).join(" かつ ");
+  var EFFECTS = {
+    NOP: "何もしない",
+    LD: "A ← B",
+    ST: "(番地) ← r",
+    LAD: "r ← 番地",
+    ADDA: "A ← A + B",
+    SUBA: "A ← A - B",
+    ADDL: "A ← A + B",
+    SUBL: "A ← A - B",
+    AND: "A ← A AND B",
+    OR: "A ← A OR B",
+    XOR: "A ← A XOR B",
+    CPA: "A と B を比べる",
+    CPL: "A と B を比べる",
+    SLA: "r を番地の値だけ左へずらす",
+    SRA: "r を番地の値だけ右へずらす",
+    SLL: "r を番地の値だけ左へずらす",
+    SRL: "r を番地の値だけ右へずらす",
+    JUMP: "PR ← 番地",
+    PUSH: "SP ← SP - 1、(SP) ← 番地",
+    POP: "r ← (SP)、SP ← SP + 1",
+    CALL: "SP ← SP - 1、(SP) ← PR、PR ← 番地",
+    RET: "PR ← (SP)、SP ← SP + 1",
+    SVC: "番地の値を番号として OS に渡す"
+  };
+  var NOTES = {
+    LAD: "メモリは読まない。計算した番地の値がそのまま入る",
+    ADDA: "符号付きの数とみなして足す",
+    SUBA: "符号付きの数とみなして引く",
+    ADDL: "符号なしの数とみなして足す",
+    SUBL: "符号なしの数とみなして引く",
+    AND: "ビットごとに、両方 1 なら 1",
+    OR: "ビットごとに、どちらかが 1 なら 1",
+    XOR: "ビットごとに、違っていれば 1",
+    CPA: "符号付きの数として比べる。変わるのは FR だけ",
+    CPL: "符号なしの数として比べる。変わるのは FR だけ",
+    SLA: "一番左の符号ビットは動かない。空いた所は 0",
+    SRA: "一番左の符号ビットは動かない。空いた所は符号と同じビット",
+    SLL: "符号ビットも含めて動かす。空いた所は 0",
+    SRL: "符号ビットも含めて動かす。空いた所は 0",
+    PUSH: "メモリの値ではなく、計算した番地の値そのものを積む",
+    CALL: "積まれるのは、次の命令の番地",
+    SVC: `この処理系では ${SVC_IN} が入力、${SVC_OUT} が出力。終わった後の GR も不定`
+  };
+  var OPERANDS = {
+    none: "",
+    r: "r",
+    "r1,r2": "r1,r2",
+    "r,adr,x": "r,adr[,x]",
+    "adr,x": "adr[,x]"
+  };
+  function effectOf(def2) {
+    const condition = def2.name in JUMP_CONDITIONS ? `${conditionText(def2.name)} なら PR ← 番地` : null;
+    const [a, b] = def2.form === "r1,r2" ? ["r1", "r2"] : ["r", "(番地)"];
+    return condition ?? EFFECTS[def2.name].replace(/\bA\b/g, a).replace(/\bB\b/g, b);
+  }
+  function machineEntry(name) {
+    const defs = findByName(name);
+    return {
+      name,
+      title: defs[0].title,
+      kind: "machine",
+      group: defs[0].group,
+      usages: defs.map((d) => ({
+        operands: OPERANDS[d.form],
+        code: d.op.toString(16).toUpperCase().padStart(2, "0"),
+        effect: effectOf(d)
+      })),
+      notes: name in JUMP_CONDITIONS ? ["条件に合わなければ、次の命令へ進む"] : NOTES[name] ? [NOTES[name]] : [],
+      fr: frText(defs[0])
+    };
+  }
+  function other(kind, name, title, operands, effect, notes, fr = null) {
+    const group = kind === "macro" ? "マクロ命令" : "擬似命令";
+    return { name, title, kind, group, usages: [{ operands, code: null, effect }], notes, fr };
+  }
+  var EXPANSIONS = {
+    IN: ["PUSH", "PUSH", "LAD", "LAD", "SVC", "POP", "POP"],
+    OUT: ["PUSH", "PUSH", "LAD", "LAD", "SVC", "POP", "POP"],
+    RPUSH: Array(7).fill("PUSH"),
+    RPOP: Array(7).fill("POP")
+  };
+  function expansionText(name) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const n of EXPANSIONS[name]) counts.set(n, (counts.get(n) ?? 0) + 1);
+    return `機械語では ${EXPANSIONS[name].length} 命令になる（${[...counts].map(([n, c]) => `${n} が ${c}`).join("、")}）`;
+  }
+  var NO_WORDS = "アセンブラへの指示で、機械語にはならない";
+  var OTHERS = [
+    other("macro", "IN", "入力", "領域,文字長", "1 行ぶんの文字を領域に入れ、その数を文字長に入れる", [
+      "領域は 256 語の場所のラベル、文字長は 1 語の場所のラベル",
+      "1 文字が 1 語。256 文字を超えた分は捨てる。入力の終わりなら文字長は -1",
+      expansionText("IN")
+    ], UNDEFINED_FR),
+    other("macro", "OUT", "出力", "領域,文字長", "領域の先頭から、文字長の数だけ文字を出す", [
+      "領域は文字を 1 語ずつ置いた場所のラベル、文字長は 1 語の場所のラベル",
+      expansionText("OUT")
+    ], UNDEFINED_FR),
+    other("macro", "RPUSH", "レジスタをまとめて積む", "", "GR1、GR2、…、GR7 の順に積む", ["GR0 は積まない", expansionText("RPUSH")], "変わらない"),
+    other("macro", "RPOP", "レジスタをまとめて戻す", "", "GR7、GR6、…、GR1 の順に取り出す", ["GR0 は戻さない", expansionText("RPOP")], "変わらない"),
+    other("pseudo", "START", "プログラムの始まり", "[ラベル]", "プログラムの先頭を示す", [
+      "左にプログラムの名前を必ず付ける",
+      "後ろのラベルは実行を始める場所。省略すると、すぐ次の命令から始まる",
+      NO_WORDS
+    ]),
+    other("pseudo", "END", "プログラムの終わり", "", "プログラムの終わりを示す", ["=定数 で書いた値は、この直前にまとめて置かれる", NO_WORDS]),
+    other("pseudo", "DS", "場所を空ける", "語数", "語数の分だけ場所を空ける", ["語数は 0 以上の 10進。値は入れない", "0 なら場所は空けず、ラベルだけが付く"]),
+    other("pseudo", "DC", "値を置く", "定数[,定数]...", "定数を順に 1 語ずつ置く", ["文字列は 1 文字が 1 語。ラベルならその番地が入る", "命令ではない。値がそのままメモリに入る"])
+  ];
+  function register(name, title, notes) {
+    return { name, title, kind: "register", group: "レジスタ", usages: [], notes, fr: null };
+  }
+  var REGISTER_ENTRIES = [
+    register("PR", "プログラムレジスタ（16ビット）", ["次に実行する命令の番地", "命令を取り出すと次へ進み、分岐命令・CALL・RET が書き換える"]),
+    register("SP", "スタックポインタ（16ビット）", ["スタックの一番上の番地", "PUSH・CALL で 1 減り、POP・RET で 1 増える"]),
+    register("GR", "汎用レジスタ（16ビット、GR0〜GR7 の 8 個）", ["計算、比較、値の置き場所に使う", "GR1〜GR7 は、番地に足す指標としても使える。GR0 は使えない"]),
+    register("FR", "フラグレジスタ（3ビット）", [
+      "OF  結果が範囲に収まらなければ 1。シフトでは最後に押し出されたビット",
+      "SF  結果の一番左のビット。負なら 1",
+      "ZF  結果が 0 なら 1",
+      ...Object.keys(JUMP_CONDITIONS).map((n) => `${n.padEnd(4)}${conditionText(n)} なら飛ぶ`)
+    ])
+  ];
+  var byGroup = ["転送", "計算", "比較と分岐", "スタックと呼び出し", "その他"].flatMap((group) => INSTRUCTIONS.filter((d) => d.group === group));
+  var names = [...new Set(byGroup.map((d) => d.name))];
+  var ENTRIES = new Map(
+    [...REGISTER_ENTRIES, ...names.map(machineEntry), ...OTHERS].map((e) => [e.name, e])
+  );
+
+  // src/ui/highlight.ts
+  var escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  var partHtml = ({ text, kind }) => kind ? `<span class="k-${kind}">${escapeHtml(text)}</span>` : escapeHtml(text);
+  function codeKind(code) {
+    const kind = ENTRIES.get(code)?.kind;
+    return kind === void 0 || kind === "register" ? null : kind;
+  }
+  function nameKind(text) {
+    return REGISTER.test(text) ? "register" : LABEL.test(text) ? "label" : null;
+  }
+  function operandParts(rest) {
+    const parts = [];
+    let current = "";
+    let quoted = false;
+    let at = 0;
+    const flush = () => {
+      parts.push({ text: current, kind: nameKind(current) });
+      current = "";
+    };
+    for (; at < rest.length; at++) {
+      const ch = rest[at];
+      if (ch === "'") quoted = !quoted;
+      if (!quoted && (ch === " " || ch === "	")) break;
+      if (!quoted && ch === ",") {
+        flush();
+        parts.push({ text: ",", kind: null });
+      } else {
+        current += ch;
+      }
+    }
+    flush();
+    parts.push({ text: rest.slice(at), kind: "comment" });
+    return parts;
+  }
+  function tokenize(line) {
+    if (/^[ \t]*;/.test(line)) return [{ text: line, kind: "comment" }];
+    const [, label, gap, code, space, rest] = /^([^ \t]*)([ \t]*)([^ \t]*)([ \t]*)([^]*)$/.exec(line);
+    const parts = [{ text: label, kind: LABEL.test(label) && !REGISTER.test(label) ? "label" : null }, { text: gap, kind: null }];
+    if (code.startsWith(";")) {
+      parts.push({ text: code + space + rest, kind: "comment" });
+    } else {
+      parts.push({ text: code, kind: codeKind(code) }, { text: space, kind: null });
+      if (rest.startsWith(";")) parts.push({ text: rest, kind: "comment" });
+      else if (NO_OPERAND.has(code)) parts.push({ text: rest, kind: null });
+      else parts.push(...operandParts(rest));
+    }
+    return parts.filter((p) => p.text !== "");
+  }
+  function wordParts(row, i) {
+    const text = hex4(row.words[i]);
+    if (row.fromLabel[i]) return [{ text, kind: "label" }];
+    if (i > 0 || row.kind !== "machine" && row.kind !== "expansion") return [{ text, kind: null }];
+    const { form, length } = findByOp(row.words[0] >> 8);
+    const usesR = form !== "none" && form !== "adr,x";
+    const usesX = form === "r1,r2" || length === 2 && text[3] !== "0";
+    return [
+      { text: text.slice(0, 2), kind: "machine" },
+      { text: text[2], kind: usesR ? "register" : null },
+      { text: text[3], kind: usesX ? "register" : null }
+    ];
+  }
+
+  // src/ui/balloon.ts
+  var DELAY = 500;
+  var GAP = 16;
+  function operandsHtml(operands, active = -1) {
+    let n = 0;
+    return operands.replace(/[^,[\].]+/g, (s) => {
+      const kind = s === "adr" ? "k-label" : /^(r[12]?|x)$/.test(s) ? "k-register" : "";
+      const html = `<span class="${kind}">${escapeHtml(s)}</span>`;
+      return n++ === active ? `<mark>${html}</mark>` : html;
+    });
+  }
+  function usageHtml(entry, i) {
+    return `<span class="k-${entry.kind}">${entry.name.padEnd(6)}</span>${operandsHtml(entry.usages[i].operands)}`;
+  }
+  function entryHtml(entry) {
+    const usages = entry.usages.map((u, i) => `<tr><td>${usageHtml(entry, i)}</td><td>${escapeHtml(u.effect)}</td><td class="k-machine">${u.code ?? ""}</td></tr>`).join("");
+    const symbols = symbolsOf(entry).map((s) => `<tr><td>${s.name}</td><td>${escapeHtml(s.meaning)}</td></tr>`).join("");
+    return `<div><span class="k-${entry.kind}">${entry.name}</span>  ${entry.title}</div>` + (usages && `<table>${usages}</table>`) + entry.notes.map((n) => `<div class="note">${escapeHtml(n)}</div>`).join("") + (entry.fr ? `<div class="note">FR: ${entry.fr}</div>` : "") + (symbols && `<table class="dim">${symbols}</table>`);
+  }
+  var Balloon = class {
+    box;
+    code;
+    key = null;
+    pinned = false;
+    timer = 0;
+    constructor(box, code) {
+      this.box = box;
+      this.code = code;
+      const word = (e) => e.target.closest?.("[data-ref]") ?? null;
+      document.addEventListener("mouseover", (e) => {
+        if (this.pinned) return;
+        const target = word(e);
+        if (target?.dataset.key === this.key && target) return;
+        this.close();
+        if (target) this.timer = window.setTimeout(() => this.show(target.dataset.key), DELAY);
+      });
+      document.addEventListener("click", (e) => {
+        const key = word(e)?.dataset.key;
+        if (key === void 0) return;
+        const same = this.pinned && this.key === key;
+        this.close();
+        if (same) return;
+        this.pinned = true;
+        this.show(key);
+      });
+      document.addEventListener("scroll", () => this.refresh(), true);
+      window.addEventListener("resize", () => this.refresh());
+    }
+    close() {
+      clearTimeout(this.timer);
+      this.key = null;
+      this.pinned = false;
+      this.box.hidden = true;
+    }
+    /** 画面を描き直した後に呼ぶ。次に実行する行が動いて、固定したバルーンの下に入ることがある。 */
+    refresh() {
+      if (this.key !== null) this.place();
+    }
+    show(key) {
+      const anchor = this.find(key);
+      if (!anchor) return;
+      this.key = key;
+      this.box.innerHTML = entryHtml(ENTRIES.get(anchor.dataset.ref));
+      this.box.classList.toggle("pinned", this.pinned);
+      this.box.hidden = false;
+      this.place();
+    }
+    find(key) {
+      return document.querySelector(`[data-key="${key}"]`);
+    }
+    place() {
+      const anchor = this.find(this.key);
+      if (!anchor) {
+        this.close();
+        return;
+      }
+      const { box } = this;
+      const at = anchor.getBoundingClientRect();
+      const pane = this.code.getBoundingClientRect();
+      const inSource = this.code.contains(anchor);
+      const rows2 = [...this.code.querySelectorAll(".row .text")].map((t) => t.getBoundingClientRect());
+      box.style.maxWidth = "";
+      const fits = (top2) => Math.max(4, Math.min(top2, innerHeight - box.offsetHeight - 4));
+      let top = fits(at.top - 4);
+      let left;
+      if (inSource) {
+        const right = Math.max(at.right, ...rows2.filter((r) => r.bottom > top && r.top < top + box.offsetHeight).map((r) => r.right));
+        left = right + GAP;
+        box.style.maxWidth = `${Math.max(400, pane.right - left - 4)}px`;
+        top = fits(at.top - 4);
+        left = Math.min(left, innerWidth - box.offsetWidth - 4);
+      } else {
+        box.style.maxWidth = "440px";
+        top = fits(at.top - 4);
+        left = at.left - GAP - box.offsetWidth;
+      }
+      left = Math.max(4, left);
+      const keep = [at, this.code.querySelector(".next .text")?.getBoundingClientRect()].filter((r) => r !== void 0);
+      const hides = (t) => keep.some((r) => r.bottom > t && r.top < t + box.offsetHeight && r.right > left && r.left < left + box.offsetWidth);
+      if (hides(top)) {
+        const candidates = keep.flatMap((r) => [r.bottom + 4, r.top - box.offsetHeight - 4]).filter((t) => t >= 4 && t + box.offsetHeight <= innerHeight - 4 && !hides(t)).sort((a, b) => Math.abs(a - top) - Math.abs(b - top));
+        top = candidates[0] ?? top;
+      }
+      box.style.left = `${left}px`;
+      box.style.top = `${top}px`;
+    }
+  };
+
+  // src/ui/tab.ts
+  var STOPS = [0, 8, 14, 30];
+  var COMMENT = 3;
+  var COMMENT_STEP = 2;
+  var move = (caret) => ({ from: caret, to: caret, text: "", caret });
+  function columnOf(text) {
+    let column = 0;
+    for (const ch of text) column = ch === "	" ? (Math.floor(column / 8) + 1) * 8 : column + 1;
+    return column;
+  }
+  function fieldsOf(line) {
+    const fields = [null, null, null, null];
+    let at = 0;
+    const skip = () => {
+      while (line[at] === " " || line[at] === "	") at++;
+    };
+    const take = (n) => {
+      const start = at;
+      let quoted = false;
+      for (; at < line.length; at++) {
+        if (n === 2 && line[at] === "'") quoted = !quoted;
+        if (!quoted && (line[at] === " " || line[at] === "	")) break;
+      }
+      if (at > start) fields[n] = { start, end: at };
+      return line.slice(start, at);
+    };
+    const comment = () => {
+      if (at < line.length) fields[COMMENT] = { start: at, end: line.length };
+    };
+    if (line[0] !== ";") take(0);
+    skip();
+    if (line[at] === ";") {
+      comment();
+      return fields;
+    }
+    const code = take(1);
+    skip();
+    if (line[at] !== ";" && !NO_OPERAND.has(code)) take(2);
+    skip();
+    comment();
+    return fields;
+  }
+  function tabForward(line, caret) {
+    const fields = fieldsOf(line);
+    const comment = fields[COMMENT];
+    if (comment && caret >= comment.start) {
+      return { from: caret, to: caret, text: " ".repeat(COMMENT_STEP), caret: caret + COMMENT_STEP };
+    }
+    const label = fields[0];
+    if (caret === 0 && label && ENTRIES.has(line.slice(0, label.end))) {
+      return { from: 0, to: 0, text: " ".repeat(STOPS[1]), caret: STOPS[1] };
+    }
+    const next = fields.find((f, n2) => n2 > 0 && f && f.start > caret);
+    const last = fields.findLast((f) => f && f.start <= caret);
+    if (next) return move(next.start);
+    const end = last ? last.end : 0;
+    const n = last ? fields.indexOf(last) : 0;
+    const code = fields[1] ? line.slice(fields[1].start, fields[1].end) : "";
+    const following = n === 1 && NO_OPERAND.has(code) ? COMMENT : n + 1;
+    const column = columnOf(line.slice(0, caret));
+    const stop = STOPS.find((s, i) => i >= following && (caret <= end || s > column));
+    if (stop === void 0) return { from: caret, to: caret, text: " ".repeat(COMMENT_STEP), caret: caret + COMMENT_STEP };
+    const text = " ".repeat(Math.max(end > 0 ? 1 : 0, stop - columnOf(line.slice(0, end))));
+    return { from: end, to: line.length, text, caret: end + text.length };
+  }
+  function tabBack(line, caret) {
+    const previous = fieldsOf(line).findLast((f) => f && f.start < caret);
+    return previous ? previous.start : caret > 0 ? 0 : null;
+  }
+
+  // src/ui/complete.ts
+  var isRegisterSlot = (slot) => /^(r[12]?|x)$/.test(slot);
+  function argumentsOf(line, field) {
+    const args = [];
+    let start = field.start;
+    let quoted = false;
+    for (let at = field.start; at < field.end; at++) {
+      if (line[at] === "'") quoted = !quoted;
+      if (line[at] === "," && !quoted) {
+        args.push({ start, end: at });
+        start = at + 1;
+      }
+    }
+    args.push({ start, end: field.end });
+    return args;
+  }
+  function placeOf(line, caret) {
+    const [, code, operand, comment] = fieldsOf(line);
+    const found = code ? ENTRIES.get(line.slice(code.start, code.end)) : void 0;
+    const entry = found && found.kind !== "register" ? found : null;
+    if (operand) {
+      const args = argumentsOf(line, operand);
+      return { entry, args, index: args.findIndex((a) => caret >= a.start && caret <= a.end) };
+    }
+    const empty = code && caret > code.end && (!comment || caret < comment.start) && entry?.usages[0].operands !== "";
+    return { entry, args: empty ? [{ start: caret, end: caret }] : [], index: empty ? 0 : -1 };
+  }
+  function viable(line, { entry, args, index }) {
+    return entry.usages.map((u) => {
+      const slots = slotsOf(u.operands);
+      const repeats = u.operands.endsWith("...");
+      return args.every((a, i) => {
+        const slot = slots[i] ?? (repeats ? slots.at(-1) : void 0);
+        if (slot === void 0) return false;
+        return i === index || a.start === a.end || isRegisterSlot(slot) === REGISTER.test(line.slice(a.start, a.end));
+      });
+    });
+  }
+  var slotAt = (operands, index) => slotsOf(operands)[index] ?? (operands.endsWith("...") ? slotsOf(operands).at(-1) : void 0);
+  function labels(lines) {
+    const seen = /* @__PURE__ */ new Map();
+    for (const line of lines) {
+      const [label, code, operand] = fieldsOf(line).map((f) => f ? line.slice(f.start, f.end) : "");
+      if (LABEL.test(label) && !REGISTER.test(label) && code !== "START" && !seen.has(label)) {
+        seen.set(label, { text: label, kind: "label", note: `${code} ${operand}`.trim() });
+      }
+    }
+    return [...seen.values()];
+  }
+  var REGISTERS = Array.from({ length: 8 }, (_, n) => ({ text: `GR${n}`, kind: "register", note: "" }));
+  var CODES = [...ENTRIES.values()].filter((e) => e.kind !== "register").map((e) => ({ text: e.name, kind: "code", note: e.title }));
+  function matching(items, typed) {
+    return items.filter((c) => c.text.startsWith(typed.toUpperCase()));
+  }
+  function suggest(lines, row, caret) {
+    const line = lines[row];
+    const [label, code, operand, comment] = fieldsOf(line);
+    if (comment && caret >= comment.start) return null;
+    const word = (f, all2) => {
+      const typed = line.slice(f.start, caret);
+      return { from: f.start, to: f.end, typed, items: matching(all2, typed) };
+    };
+    if (label && caret > 0 && caret <= label.end) return code ? null : word(label, CODES);
+    if (code ? caret >= code.start && caret <= code.end : !operand) return word(code ?? { start: caret, end: caret }, CODES);
+    const place = placeOf(line, caret);
+    if (!place.entry || place.index < 0) return null;
+    const arg = place.args[place.index];
+    if (line.slice(arg.start, caret).includes("'")) return null;
+    const ok = viable(line, place);
+    const all = /* @__PURE__ */ new Set();
+    place.entry.usages.forEach((u, i) => {
+      const slot = ok[i] ? slotAt(u.operands, place.index) : void 0;
+      if (slot === void 0 || slot === "語数") return;
+      const from = !isRegisterSlot(slot) ? labels(lines) : slot === "x" ? REGISTERS.slice(1) : REGISTERS;
+      for (const c of from) all.add(c);
+    });
+    return word(arg, [...all]);
+  }
+  function prepare(line, caret) {
+    const fields = fieldsOf(line);
+    const [label, code, operand, comment] = fields;
+    if (comment) return null;
+    const inside = fields.some((f) => f && caret >= f.start && caret <= f.end);
+    const column = columnOf(line.slice(0, caret));
+    if (!code) {
+      if (inside && (caret < label.end || matching(CODES, line.slice(0, caret)).length > 0)) return null;
+      return inside || column < STOPS[1] ? tabForward(line, caret) : null;
+    }
+    if (inside) return null;
+    if (caret < code.start || operand && caret < operand.start) return tabForward(line, caret);
+    return !operand && column < STOPS[2] ? tabForward(line, caret) : null;
+  }
+  function difference(before2, after, caret) {
+    let from = 0;
+    while (from < before2.length && from < after.length && before2[from] === after[from]) from++;
+    let tail = 0;
+    while (tail < before2.length - from && tail < after.length - from && before2.at(-1 - tail) === after.at(-1 - tail)) tail++;
+    return { from, to: before2.length - tail, text: after.slice(from, after.length - tail), caret };
+  }
+  function accept(line, s, chosen, advance) {
+    const lead = chosen.kind === "code" && s.from === 0 ? " ".repeat(STOPS[1]) : "";
+    const head = line.slice(0, s.from) + lead + chosen.text;
+    let after = head + line.slice(s.to);
+    let caret = head.length;
+    if (advance) {
+      const place = chosen.kind === "code" ? null : placeOf(after, caret);
+      const next = place?.args[place.index + 1];
+      if (next) {
+        caret = next.start;
+      } else if (place?.entry && needsMore(after, place)) {
+        after = `${head},${after.slice(caret)}`;
+        caret += 1;
+      } else {
+        const e = tabForward(after, caret);
+        after = after.slice(0, e.from) + e.text + after.slice(e.to);
+        caret = e.caret;
+      }
+    }
+    return difference(line, after, caret);
+  }
+  function needsMore(line, place) {
+    const ok = viable(line, { ...place, index: -1 });
+    const counts = place.entry.usages.filter((_, i) => ok[i]).map((u) => slotsOf(u.operands.replace(/\[.*$/, "")).length);
+    return counts.length > 0 && Math.min(...counts) > place.args.length;
+  }
+  function hintAt(line, caret) {
+    const place = placeOf(line, caret);
+    const comment = fieldsOf(line)[3];
+    if (!place.entry || comment && caret >= comment.start) return null;
+    const ok = viable(line, place);
+    const usable = place.entry.usages.map((u, index) => {
+      const count = slotsOf(u.operands).length;
+      const last = u.operands.endsWith("...") ? Math.min(place.index, count - 1) : place.index;
+      return { index, active: last < count ? last : -1 };
+    });
+    const usages = ok.includes(true) ? usable.filter((u) => ok[u.index]) : usable;
+    const active = usages.flatMap((u) => u.active < 0 ? [] : [slotsOf(place.entry.usages[u.index].operands)[u.active]]);
+    return { entry: place.entry, start: fieldsOf(line)[1].start, usages, active: [...new Set(active)] };
+  }
+
+  // src/ui/format.ts
+  function formatWord(v, notation) {
+    switch (notation) {
+      case "hex":
+        return hex4(v);
+      case "bin":
+        return bin16(v).match(/.{4}/g).join(" ");
+      case "unsigned":
+        return String(v).padStart(5);
+      case "signed":
+        return String(toSigned(v)).padStart(6);
+    }
+  }
+  var wordsPerLine = (notation) => notation === "bin" ? 2 : 8;
+  var withoutComments = (text) => text.replace(/;.*$/gm, "");
+  function isWords(text) {
+    if (readHeader(text)) return true;
+    const tokens = withoutComments(text).split(/\s+/).filter(Boolean);
+    return tokens.length > 0 && (/^[0-9]/.test(tokens[0]) || tokens.every((t) => /^[0-9A-F]{4}$/i.test(t)));
+  }
+  function wordsListing(text, origin) {
+    let address = origin;
+    return text.split("\n").map((raw, i) => {
+      const words = withoutComments(raw).split(/\s+/).filter(Boolean).map((t) => Number.parseInt(t, 16));
+      const row = { line: i + 1, address, words, comment: /;.*$/.exec(raw)?.[0] ?? "" };
+      address += words.length;
+      return row;
+    });
+  }
+  function visibleRows(m, listing) {
+    const rows2 = new Uint8Array(8192);
+    m.written.forEach((w, a) => {
+      if (w) rows2[a >> 3] = 1;
+    });
+    for (const l of listing) if (l.address !== null && l.reserved > 0) rows2[l.address >> 3] = 1;
+    rows2[m.pr >> 3] = 1;
+    rows2[m.sp >> 3] = 1;
+    return rows2;
+  }
+  function dumpLines(rows2, perLine) {
+    const lines = [];
+    for (let r = 0; r < rows2.length; ) {
+      if (rows2[r]) {
+        for (let a = r * 8; a < (r + 1) * 8; a += perLine) lines.push({ address: a, omittedTo: null });
+        r++;
+      } else {
+        const from = r;
+        while (r < rows2.length && !rows2[r]) r++;
+        lines.push({ address: from * 8, omittedTo: r * 8 - 1 });
+      }
+    }
+    return lines;
+  }
+  var STAGES = ["取り出す", "解読する", "実行する"];
+  function placeName(p) {
+    switch (p.kind) {
+      case "gr":
+        return `GR${p.n}`;
+      case "mem":
+      case "adr-field":
+        return `${hex4(p.address)} 番地`;
+      default:
+        return p.kind.toUpperCase();
+    }
+  }
+  function decoded(r) {
+    const def2 = r.def;
+    const digits = hex4(r.fetched[0].value);
+    if (!def2) return [{ text: `${digits.slice(0, 2)} という命令はない`, kind: null }];
+    const digit = (at, used, name) => ({ text: `${digits[at]}=${used ? name : "使わない"}`, kind: used ? "register" : null });
+    const gr = (n) => n > 7 ? "存在しないレジスタ" : `GR${n}`;
+    const usesR = def2.form === "r" || def2.form === "r1,r2" || def2.form === "r,adr,x";
+    const parts = [{ text: `${digits.slice(0, 2)}=${def2.name}`, kind: "machine" }, digit(2, usesR, gr(r.r))];
+    if (def2.length === 1) parts.push(digit(3, def2.form === "r1,r2", gr(r.x)));
+    else parts.push(r.x === 0 ? { text: "0=指標なし", kind: null } : digit(3, true, `指標 ${gr(r.x)}`));
+    const say = (text) => parts.push({ text, kind: null });
+    if (r.ea) {
+      const { index, adr, address } = r.ea;
+      if (index) say(`${hex4(adr)} + GR${index.n} の ${hex4(index.value)} = ${hex4(address)}`);
+      switch (def2.eaUse) {
+        case "write":
+          say(`書く先は ${hex4(address)} 番地`);
+          break;
+        case "jump":
+          say(`飛び先は ${hex4(address)} 番地`);
+          break;
+        case "value":
+          say(`${hex4(address)} をそのまま使う`);
+          break;
+        case "count":
+          say(`ずらす数は ${address}`);
+          break;
+        case "service":
+          say(`OS に渡す番号は ${address}`);
+          break;
+      }
+    }
+    for (const a of r.reads) {
+      if (a.by === "cpu") say(`${def2.eaUse === "read" ? "" : "SP が指す "}${hex4(a.address)} 番地を読む -> ${hex4(a.value)}`);
+    }
+    return parts;
+  }
+  function action(r) {
+    const name = r.def.name;
+    const target = `GR${r.r}`;
+    const address = hex4(r.ea?.address ?? 0);
+    const value = r.def.form === "r1,r2" ? `GR${r.x} の値` : r.reads[0] ? hex4(r.reads[0].value) : address;
+    if (r.branch && r.branch.condition !== "無条件") {
+      return r.branch.taken ? `${r.branch.condition} なので ${address} 番地へ飛ぶ` : `${r.branch.condition} ではないので次へ進む`;
+    }
+    switch (name) {
+      case "LD":
+      case "LAD":
+        return `${target} に ${value} を入れる`;
+      case "ST":
+        return `${address} 番地に ${target} の値を書く`;
+      case "ADDA":
+      case "ADDL":
+        return `${target} に ${value} を足す`;
+      case "SUBA":
+      case "SUBL":
+        return `${target} から ${value} を引く`;
+      case "AND":
+      case "OR":
+      case "XOR":
+        return `${target} と ${value} の ${name} を ${target} に入れる`;
+      case "CPA":
+      case "CPL":
+        return `${target} と ${value} を比べる`;
+      case "SLA":
+      case "SLL":
+        return `${target} を左へ ${r.ea.address} ビットずらす`;
+      case "SRA":
+      case "SRL":
+        return `${target} を右へ ${r.ea.address} ビットずらす`;
+      case "JUMP":
+        return `${address} 番地へ飛ぶ`;
+      case "PUSH":
+        return `SP を 1 減らし、その先に ${value} を書く`;
+      case "POP":
+        return `${target} に ${value} を入れ、SP を 1 増やす`;
+      case "CALL":
+        return `戻り番地を積み、${address} 番地へ飛ぶ`;
+      case "RET":
+        return `PR に ${value} を入れ、SP を 1 増やす`;
+      case "SVC":
+        return "OS に仕事を頼む";
+      default:
+        return "何もしない";
+    }
+  }
+  var MAX_CHANGES = 4;
+  function executed(r) {
+    const parts = [action(r)];
+    const show = (p, v) => p.kind === "fr" ? v.toString(2).padStart(3, "0") : hex4(v);
+    for (const c of r.changes.slice(0, MAX_CHANGES)) {
+      parts.push(`${placeName(c.place)}: ${show(c.place, c.before)} -> ${show(c.place, c.after)}`);
+    }
+    if (r.changes.length > MAX_CHANGES) parts.push(`ほか ${r.changes.length - MAX_CHANGES} 箇所`);
+    if (r.notes.length) parts.push(`（${r.notes.join("。")}）`);
+    return parts;
+  }
+  function stages(m) {
+    const r = m.record;
+    if (!r) return [[], [], []];
+    const readable = m.status.kind !== "error" || r.stage !== "fetch";
+    const plain = (texts) => texts.map((text) => ({ text, kind: null }));
+    const fetched = [`${hex4(r.address)} 番地から ${r.fetched.map((f) => hex4(f.value)).join(" ")} を読む`];
+    if (readable) fetched.push(`PR: ${hex4(r.address)} -> ${hex4(r.address + r.def.length)}`);
+    return [
+      plain(fetched),
+      r.stage !== "fetch" || !readable ? decoded(r) : [],
+      r.stage === "execute" ? plain(executed(r)) : m.status.kind === "waiting-input" ? plain(["OS が入力を待っている"]) : m.status.kind === "error" && readable ? plain([m.status.message]) : []
+    ];
+  }
+
+  // src/ui/completion-box.ts
+  var ROWS = 10;
+  var GAP2 = 2;
+  var isCompletionKey = (e) => !e.altKey && !e.shiftKey && (e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "i" || e.ctrlKey && !e.metaKey && e.code === "Space");
+  var notesHtml = (notes) => `<table class="dim">${notes.map((n) => `<tr><td>${escapeHtml(n.name)}</td><td>${escapeHtml(n.meaning)}</td></tr>`).join("")}</table>`;
+  function hintHtml({ entry, usages, active }) {
+    const rows2 = usages.map(({ index, active: at }) => {
+      const { operands } = entry.usages[index];
+      return `<div><span class="k-${entry.kind}">${entry.name.padEnd(6)}</span>${operands === "" ? '<span class="dim">後ろには何も書かない</span>' : operandsHtml(operands, at)}</div>`;
+    });
+    return `<div class="hint">${rows2.join("")}${active.length ? notesHtml(active.map((name) => ({ name, meaning: slotMeaning(entry, name) }))) : ""}</div>`;
+  }
+  function rowHtml(c, i) {
+    const entry = c.kind === "code" ? ENTRIES.get(c.text) : null;
+    const name = `<span class="k-${entry ? entry.kind : c.kind}">${c.text}</span>`;
+    const usage = entry ? entry.usages.map((u) => operandsHtml(u.operands)).join('<span class="dim"> / </span>') : null;
+    return `<div role="option" id="candidate-${i}" data-index="${i}" aria-selected="false"><span class="name">${name}</span>` + (usage === null ? "" : `<span class="usage">${usage}</span>`) + `<span class="dim">${escapeHtml(c.note)}</span></div>`;
+  }
+  var CompletionBox = class {
+    box;
+    source;
+    /** source と同じ文字を同じ位置に描いている要素。文字の座標は textarea からは取れない。 */
+    mirror;
+    edit;
+    mode = "closed";
+    row = 0;
+    caret = -1;
+    value = "";
+    suggestion = null;
+    selected = 0;
+    anchor = 0;
+    /** 自分で書き換えている間は、途中の状態を見て閉じない。 */
+    busy = false;
+    constructor(box, source2, mirror, edit2) {
+      this.box = box;
+      this.source = source2;
+      this.mirror = mirror;
+      this.edit = edit2;
+      box.addEventListener("mousedown", (e) => e.preventDefault());
+      box.addEventListener("click", (e) => {
+        const row = e.target.closest("[data-index]");
+        if (!row) return;
+        this.selected = Number(row.dataset.index);
+        this.choose(false);
+      });
+      source2.addEventListener("blur", () => this.close());
+      source2.addEventListener("compositionstart", () => this.close());
+      source2.addEventListener("scroll", () => this.place());
+      window.addEventListener("resize", () => this.place());
+      document.addEventListener("selectionchange", () => this.update());
+    }
+    close() {
+      this.mode = "closed";
+      this.suggestion = null;
+      this.box.hidden = true;
+      this.box.innerHTML = "";
+      this.source.removeAttribute("aria-activedescendant");
+      this.source.removeAttribute("aria-controls");
+    }
+    open() {
+      const { source: source2 } = this;
+      if (isWords(source2.value) && source2.value.trim().length > 4) return;
+      source2.setSelectionRange(source2.selectionEnd, source2.selectionEnd);
+      const { start, line } = this.current();
+      const e = prepare(line, source2.selectionEnd - start);
+      if (e) this.apply(start, line, e);
+      const now = this.current();
+      this.row = now.row;
+      this.scrollToRow();
+      this.suggestion = suggest(source2.value.split("\n"), now.row, source2.selectionEnd - now.start);
+      this.selected = 0;
+      this.mode = this.suggestion?.items.length ? "list" : "hint";
+      this.remember();
+      this.render(true);
+    }
+    /** 欄の中身かカーソルが変わった後に呼ぶ。 */
+    update() {
+      const { source: source2 } = this;
+      if (this.mode === "closed" || this.busy) return;
+      if (source2.selectionEnd === this.caret && source2.selectionStart === this.caret && source2.value === this.value) return;
+      const { row, start } = this.current();
+      if (row !== this.row || source2.selectionStart !== source2.selectionEnd) {
+        this.close();
+        return;
+      }
+      if (this.mode === "list") {
+        const before2 = this.suggestion;
+        const s = suggest(source2.value.split("\n"), row, source2.selectionEnd - start);
+        const done = s?.items.length === 1 && s.items[0].text === source2.value.slice(start + s.from, start + s.to);
+        if (s && s.from === before2.from && s.items.length && !done) {
+          if (s.typed !== before2.typed) this.selected = 0;
+          this.suggestion = s;
+        } else {
+          this.suggestion = null;
+          this.mode = "hint";
+        }
+      }
+      this.remember();
+      this.render(false);
+    }
+    /** 候補を操作するキーなら処理して true を返す。 */
+    key(e) {
+      if (this.mode === "closed" || e.metaKey || e.ctrlKey || e.altKey) return false;
+      if (e.key === "Escape") {
+        this.close();
+        return true;
+      }
+      if (this.mode !== "list" || e.shiftKey) return false;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const n = this.suggestion.items.length;
+        this.selected = (this.selected + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+        this.renderSelection();
+        this.place();
+        return true;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        this.choose(e.key === "Tab");
+        return true;
+      }
+      return false;
+    }
+    choose(advance) {
+      const { start, line } = this.current();
+      const s = this.suggestion;
+      this.apply(start, line, accept(line, s, s.items[this.selected], advance));
+      this.mode = "hint";
+      this.suggestion = null;
+      this.remember();
+      this.render(false);
+    }
+    apply(start, line, e) {
+      this.busy = true;
+      this.edit(start, line, e);
+      this.busy = false;
+    }
+    remember() {
+      this.caret = this.source.selectionEnd;
+      this.value = this.source.value;
+    }
+    current() {
+      const { value, selectionEnd } = this.source;
+      const before2 = value.slice(0, selectionEnd);
+      const start = before2.lastIndexOf("\n") + 1;
+      return { row: before2.split("\n").length - 1, start, line: value.slice(start).split("\n", 1)[0] };
+    }
+    render(called) {
+      const { start, line } = this.current();
+      const s = this.suggestion;
+      const inCode = s?.items[0]?.kind === "code";
+      const hint = inCode ? null : hintAt(line, this.source.selectionEnd - start);
+      if (!s && !hint) {
+        if (!called) {
+          this.close();
+          return;
+        }
+        this.box.innerHTML = '<div class="dim">ここに出せる候補はない</div>';
+      } else {
+        this.box.innerHTML = (hint ? hintHtml(hint) : "") + (s?.items.length ? `<div id="candidates" role="listbox" aria-label="候補">${s.items.map(rowHtml).join("")}</div>${inCode ? '<div id="candidate-notes"></div>' : ""}` : "");
+      }
+      this.anchor = start + (s?.items.length ? s.from : hint ? hint.start : this.source.selectionEnd - start);
+      this.box.hidden = false;
+      if (s?.items.length) {
+        this.source.setAttribute("aria-controls", "candidates");
+        this.renderSelection();
+      } else {
+        this.source.removeAttribute("aria-controls");
+        this.source.removeAttribute("aria-activedescendant");
+      }
+      this.place();
+      this.revealSelected();
+    }
+    renderSelection() {
+      const chosen = this.suggestion.items[this.selected];
+      for (const [i, row] of [...this.box.querySelectorAll('[role="option"]')].entries()) row.setAttribute("aria-selected", String(i === this.selected));
+      this.source.setAttribute("aria-activedescendant", `candidate-${this.selected}`);
+      const notes = this.box.querySelector("#candidate-notes");
+      if (notes) notes.innerHTML = notesHtml(operandNotes(ENTRIES.get(chosen.text)));
+      this.revealSelected();
+    }
+    revealSelected() {
+      const list = this.box.querySelector("#candidates");
+      const row = list?.children[this.selected];
+      if (!list || !row) return;
+      const top = row.offsetTop - list.offsetTop;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (top + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + row.offsetHeight - list.clientHeight;
+    }
+    rowHeight() {
+      return Number.parseFloat(getComputedStyle(this.source).lineHeight);
+    }
+    scrollToRow() {
+      const { source: source2 } = this;
+      const top = this.row * this.rowHeight();
+      if (top < source2.scrollTop || top + this.rowHeight() > source2.scrollTop + source2.clientHeight) source2.scrollTop = top - source2.clientHeight / 2;
+    }
+    /** 行の先頭から anchor までの幅。全角や桁揃えのタブがあるので、描いてある文字を測る。 */
+    widthBefore() {
+      const start = this.source.value.lastIndexOf("\n", this.anchor - 1) + 1;
+      if (this.anchor === start) return 0;
+      const range = document.createRange();
+      const walker = document.createTreeWalker(this.mirror, NodeFilter.SHOW_TEXT);
+      let at = 0;
+      let begun = false;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!begun && start < at + node.length) {
+          range.setStart(node, start - at);
+          begun = true;
+        }
+        if (begun && this.anchor <= at + node.length) {
+          range.setEnd(node, this.anchor - at);
+          return range.getBoundingClientRect().width;
+        }
+        at += node.length;
+      }
+      return 0;
+    }
+    place() {
+      if (this.mode === "closed") return;
+      const { box, source: source2 } = this;
+      const pane = source2.getBoundingClientRect();
+      const height = this.rowHeight();
+      const top = pane.top + this.row * height - source2.scrollTop;
+      if (top + height <= pane.top || top >= pane.bottom) {
+        this.close();
+        return;
+      }
+      const list = box.querySelector("#candidates");
+      const below = innerHeight - (top + height + GAP2) - 4;
+      const above = top - GAP2 - 4;
+      if (list) list.style.maxHeight = `${ROWS * height}px`;
+      const notes = box.querySelector("#candidate-notes");
+      const spare = notes ? Math.max(0, 5 * height - notes.offsetHeight) : 0;
+      const onTop = box.offsetHeight + spare > below && above > below;
+      const room = (onTop ? above : below) - spare;
+      if (list && box.offsetHeight > room) list.style.maxHeight = `${Math.max(3 * height, list.offsetHeight - (box.offsetHeight - room))}px`;
+      const text = getComputedStyle(box);
+      const left = pane.left - source2.scrollLeft + this.widthBefore() - Number.parseFloat(text.paddingLeft) - Number.parseFloat(text.borderLeftWidth);
+      box.style.left = `${Math.max(4, Math.min(left, innerWidth - box.offsetWidth - 4))}px`;
+      box.style.top = onTop ? "auto" : `${top + height + GAP2}px`;
+      box.style.bottom = onTop ? `${innerHeight - top + GAP2}px` : "auto";
+    }
+  };
+
+  // src/ui/memory.ts
+  var ROW = 21;
+  var MemoryDump = class {
+    notation = "hex";
+    lines = [];
+    machine = null;
+    program = null;
+    isChanged = () => false;
+    head;
+    view;
+    sizer;
+    constructor(head, view, sizer) {
+      this.head = head;
+      this.view = view;
+      this.sizer = sizer;
+      view.onscroll = () => this.draw();
+      new ResizeObserver(() => this.draw()).observe(view);
+      this.drawHead();
+    }
+    setNotation(notation) {
+      this.notation = notation;
+      this.drawHead();
+      this.layout();
+    }
+    /** 新しく動かし始めるとき。前のプログラムで見ていた位置を持ち越さない。 */
+    reset() {
+      this.lines = [];
+      this.view.scrollTop = 0;
+    }
+    render(machine2, program2, isChanged) {
+      this.machine = machine2;
+      this.program = program2;
+      this.isChanged = isChanged;
+      this.layout();
+      if (machine2) this.reveal(machine2);
+    }
+    drawHead() {
+      const width = formatWord(0, this.notation).length;
+      const columns = Array.from({ length: wordsPerLine(this.notation) }, (_, i) => `<span${i * 2 === wordsPerLine(this.notation) ? ' class="half"' : ""}>${`+${i}`.padStart(width)}</span>`);
+      this.head.innerHTML = `<span class="address">番地</span>${columns.join(" ")}`;
+    }
+    layout() {
+      const top = this.view.scrollTop;
+      const anchor = top > 0 ? this.lines[Math.floor(top / ROW)]?.address : void 0;
+      this.lines = this.machine ? dumpLines(visibleRows(this.machine, this.program?.listing ?? []), wordsPerLine(this.notation)) : [];
+      this.sizer.style.height = `${this.lines.length * ROW}px`;
+      if (anchor !== void 0) this.view.scrollTop = this.indexOf(anchor) * ROW + top % ROW;
+      this.draw();
+    }
+    indexOf(address) {
+      return Math.max(0, this.lines.findLastIndex((l) => l.address <= address));
+    }
+    /** 変わった語か、次に読む命令が見えるようにする。見えている間は動かさない。流れると目で追えないため。 */
+    reveal(m) {
+      const { scrollTop, clientHeight } = this.view;
+      const first = this.lines[Math.ceil(scrollTop / ROW)]?.address ?? 0;
+      const end = this.lines[Math.floor((scrollTop + clientHeight) / ROW)]?.address ?? m.mem.length;
+      const seen = (a) => a >= first && a < end;
+      let target = -1;
+      for (let a = 0; a < m.mem.length; a++) {
+        if (!this.isChanged(a)) continue;
+        if (seen(a)) return;
+        if (target < 0) target = a;
+      }
+      if (target < 0 && m.pr !== OS_ADDRESS) target = m.pr;
+      if (target < 0 || seen(target)) return;
+      this.view.scrollTop = Math.max(0, this.indexOf(target) * ROW - clientHeight / 3);
+      this.draw();
+    }
+    draw() {
+      const m = this.machine;
+      if (!m) {
+        this.sizer.innerHTML = "";
+        return;
+      }
+      const from = Math.max(0, Math.floor(this.view.scrollTop / ROW) - 4);
+      const to = Math.ceil((this.view.scrollTop + this.view.clientHeight) / ROW) + 4;
+      this.sizer.innerHTML = this.lines.slice(from, to).map((l, i) => {
+        const style = `style="top:${(from + i) * ROW}px"`;
+        if (l.omittedTo !== null) {
+          return `<div class="line" ${style} title="${hex4(l.address)}〜${hex4(l.omittedTo)} はまだ書いていない"><span class="address omitted">*</span></div>`;
+        }
+        return `<div class="line" ${style}>${this.words(m, l.address)}</div>`;
+      }).join("");
+    }
+    words(m, start) {
+      const words = [];
+      let marks = "";
+      for (let a = start; a < start + wordsPerLine(this.notation); a++) {
+        const cls = [
+          m.written[a] ? "" : "unwritten",
+          this.isChanged(a) ? "changed" : "",
+          a === m.pr ? "at-pr" : "",
+          a === m.sp ? "at-sp" : "",
+          (a - start) * 2 === wordsPerLine(this.notation) ? "half" : ""
+        ].filter(Boolean).join(" ");
+        words.push(`<span${cls ? ` class="${cls}"` : ""}>${formatWord(m.mem[a], this.notation)}</span>`);
+        if (a === m.pr) marks += ' <span class="at-pr k-register">PR</span>';
+        if (a === m.sp) marks += ' <span class="at-sp k-register">SP</span>';
+      }
+      return `<span class="address">${hex4(start)}</span>${words.join(" ")} ${marks}`;
+    }
+  };
+
+  // src/ui/reference-page.ts
+  function rows(entry) {
+    const notes = [...entry.notes, ...entry.fr ? [`FR: ${entry.fr}`] : []].map(escapeHtml).join("<br>");
+    if (entry.kind === "register") {
+      return `<tr class="first"><td class="k-register">${entry.name}</td><td>${entry.title}</td><td style="white-space:pre-wrap">${notes}</td></tr>`;
+    }
+    return entry.usages.map((u, i) => `<tr${i ? "" : ' class="first"'}><td>${usageHtml(entry, i)}</td><td class="k-machine">${u.code ?? ""}</td><td class="effect">${escapeHtml(u.effect)}</td>` + (i ? "" : `<td class="title" rowspan="${entry.usages.length}">${entry.title}</td><td rowspan="${entry.usages.length}">${notes}</td>`) + "</tr>").join("");
+  }
+  function referenceHtml() {
+    const groups = Map.groupBy(ENTRIES.values(), (e) => e.group);
+    const symbols = SYMBOLS.map((s) => `<tr><td>${s.name}</td><td>${escapeHtml(s.meaning)}</td></tr>`).join("");
+    return `<header><h2>リファレンス</h2><button id="close-reference">閉じる<kbd>Esc</kbd></button></header><h3>書き方の記号</h3><table>${symbols}</table>` + [...groups].map(([name, entries]) => `<h3>${name}</h3><table>${entries.map(rows).join("")}</table>`).join("");
+  }
+
+  // src/ui/main.ts
+  function $(id) {
+    return document.getElementById(id);
+  }
+  var source = $("source");
+  var memory = new MemoryDump($("dump-head"), $("dump"), $("sizer"));
+  var balloon = new Balloon($("balloon"), $("code"));
+  var editing = true;
+  var program = null;
+  var init = null;
+  var machine = null;
+  var running = false;
+  var waitingFor = null;
+  var inputLog = [];
+  var before = null;
+  var REGISTERS2 = ["PR", "SP", ...Array.from({ length: 8 }, (_, n) => `GR${n}`), "FR"];
+  var registerValues = (m) => [m.pr, m.sp, ...m.gr, m.flags.of << 2 | m.flags.sf << 1 | m.flags.zf];
+  var snapshot = (m) => ({ registers: registerValues(m), mem: m.mem.slice(), written: m.written.slice() });
+  var NOTATIONS = ["bin", "hex", "unsigned", "signed"];
+  function renderRegisters(m) {
+    const values = m && registerValues(m);
+    const rows2 = REGISTERS2.map((name, i) => {
+      const v = values?.[i];
+      const head = `<th scope="row"><span data-ref="${name.replace(/\d/, "")}" data-key="${name}">${name}</span></th>`;
+      if (v === void 0) return `<tr>${head}<td></td><td></td><td></td><td></td></tr>`;
+      const cells = name === "FR" ? [`OF=${v >> 2} SF=${v >> 1 & 1} ZF=${v & 1}`, String(v), String(v), "-"] : NOTATIONS.map((n) => formatWord(v, n));
+      const cls = before && before.registers[i] !== v ? ' class="changed"' : "";
+      return `<tr>${head}${cells.map((c) => `<td><span${cls}>${c}</span></td>`).join("")}</tr>`;
+    });
+    $("registers").innerHTML = `<thead><tr><th></th><th>2進</th><th>16進</th><th>10進 符号なし</th><th>10進 符号付き</th></tr></thead><tbody>${rows2.join("")}</tbody>`;
+  }
+  function rowHtml2(next, line, address, words, text, wide = "") {
+    return `<div class="row${next ? " next" : ""}"><span class="number">${next ? "&gt;" : ""}${line.padStart(4)}</span><span class="address-column">${address === null ? "" : hex4(address)}</span><span class="words${wide}">${words}</span><span class="text">${text}</span></div>`;
+  }
+  var withReference = (parts, index) => parts.map((p) => p.kind === "machine" || p.kind === "macro" || p.kind === "pseudo" ? `<span class="k-${p.kind}" data-ref="${p.text}" data-key="row${index}">${p.text}</span>` : partHtml(p)).join("");
+  function listingRow(l, index, next) {
+    const derived = l.kind === "expansion" || l.kind === "literal";
+    const all = l.words.map((_, i) => wordParts(l, i).map(partHtml).join(""));
+    const words = [];
+    for (let i = 0; i < all.length; i += 2) words.push(all.slice(i, i + 2).join(" "));
+    if (l.reserved > 0) words.push(l.reserved === 1 ? "----" : `---- x${l.reserved}`);
+    const text = withReference(tokenize(derived ? ` ${l.text}` : l.text), index);
+    return rowHtml2(next, derived ? "" : String(l.line), words.length ? l.address : null, words.join("\n"), derived ? `<span class="dim">+</span>${text}` : text);
+  }
+  function renderListing(m) {
+    $("listing").hidden = editing;
+    $("editor").hidden = !editing;
+    $("code").classList.toggle("hex", isWords(source.value));
+    $("code-head").innerHTML = `<span class="number">    行</span><span class="address-column">番地</span><span class="words">語</span><span>${isWords(source.value) ? "" : "ソース"}</span>${editing && !isWords(source.value) ? `<span class="key">候補<kbd>${COMPLETE_KEY}</kbd></span>` : ""}`;
+    if (editing || !m) return;
+    const at = m.finished ? -1 : m.midInstruction ? m.record.address : m.pr;
+    const holds = (address, length) => address !== null && at >= address && at < address + length;
+    const pane = $("listing");
+    const written = source.value.replace(/\n$/, "").split("\n").length;
+    if (program) {
+      pane.innerHTML = program.listing.filter((l) => l.line <= written).map((l, i) => listingRow(l, i, holds(l.address, l.words.length + l.reserved))).join("");
+    } else {
+      pane.innerHTML = wordsListing(source.value, parseObject(source.value).origin).slice(0, written).map((l) => {
+        const words = l.words.map((w, i) => `<span${l.address + i === at ? ' class="at-pr"' : ""}>${hex4(w)}</span>`).join(" ");
+        return rowHtml2(holds(l.address, l.words.length), String(l.line), l.words.length ? l.address : null, words, partHtml({ text: l.comment, kind: "comment" }), " wide");
+      }).join("");
+    }
+    const focus = pane.querySelector(".next");
+    if (focus && (focus.offsetTop < pane.scrollTop || focus.offsetTop + focus.offsetHeight > pane.scrollTop + pane.clientHeight)) {
+      pane.scrollTop = focus.offsetTop - pane.clientHeight / 2;
+    }
+  }
+  function renderConsole(m) {
+    const lines = [];
+    const outputs = m?.output ?? [];
+    for (let i = 0; i <= outputs.length; i++) {
+      for (const l of inputLog) if (l.before === i) lines.push(`<span class="dim">入力&gt;</span> ${escapeHtml(l.text)}`);
+      if (i < outputs.length) lines.push(`<span class="dim">出力&gt;</span> ${escapeHtml(outputs[i].text)}`);
+    }
+    $("console").innerHTML = lines.join("\n");
+    $("console").scrollTop = $("console").scrollHeight;
+    $("input-form").classList.toggle("wait", m?.status.kind === "waiting-input");
+  }
+  function statusText(m) {
+    if (editing || !m) return "";
+    if (running) return "実行中";
+    switch (m.status.kind) {
+      case "ready":
+        return m.midInstruction ? `${m.steps + 1} 命令目の途中` : m.record ? `${m.steps} 命令を実行した` : "実行できる";
+      case "halted":
+        return `終了: RET で OS に戻った（${m.steps} 命令）`;
+      case "waiting-input":
+        return "入力待ち: 下の欄に 1 行入れる";
+      case "error":
+        return `停止: ${m.status.message}`;
+    }
+  }
+  var MAC = /mac/i.test(navigator.platform);
+  var ASSEMBLE_KEY = MAC ? "⌘Enter" : "Ctrl+Enter";
+  var COMPLETE_KEY = MAC ? "⌘I" : "Ctrl+Space";
+  var setLabel = (id, label) => {
+    $(id).querySelector("span").textContent = label;
+  };
+  function renderStages(m) {
+    const lines = m ? stages(m) : [];
+    $("stages").innerHTML = STAGES.map((name, i) => `<div><b>${name}</b>${(lines[i] ?? []).map((p) => `<span>${partHtml(p)}</span>`).join("")}</div>`).join("");
+  }
+  function renderButtons(m) {
+    const stuck = !m || editing || m.status.kind !== "ready";
+    $("step").disabled = stuck || running;
+    $("stage").disabled = stuck || running;
+    $("run").disabled = stuck;
+    setLabel("run", running ? "停止" : "実行");
+    $("reset").disabled = !init || editing;
+    setLabel("assemble", !editing ? "ソースを直す" : isWords(source.value) ? "メモリに置く" : "アセンブル");
+    $("assemble").querySelector("kbd").textContent = editing ? ASSEMBLE_KEY : "E";
+    $("assemble").disabled = source.value.trim() === "";
+  }
+  function render() {
+    const m = machine;
+    renderButtons(m);
+    $("status").textContent = statusText(m);
+    document.body.classList.toggle("stale", editing && m !== null);
+    renderListing(m);
+    renderRegisters(m);
+    const b = before;
+    memory.render(m, program, (a) => m !== null && b !== null && (m.mem[a] !== b.mem[a] || m.written[a] !== b.written[a]));
+    renderStages(m);
+    renderConsole(m);
+    balloon.refresh();
+  }
+  function renderColors() {
+    const lines = source.value.split("\n");
+    const words = isWords(source.value);
+    const parts = (line) => {
+      if (!words) return tokenize(line);
+      const at = line.indexOf(";");
+      return at < 0 ? [{ text: line, kind: null }] : [{ text: line.slice(0, at), kind: null }, { text: line.slice(at), kind: "comment" }];
+    };
+    $("colors").innerHTML = lines.map((l) => parts(l).map(partHtml).join("")).join("\n");
+  }
+  function syncScroll() {
+    $("line-numbers").scrollTop = source.scrollTop;
+    $("colors").style.transform = `translate(${-source.scrollLeft}px, ${-source.scrollTop}px)`;
+  }
+  function renderLineNumbers(bad = /* @__PURE__ */ new Set()) {
+    const count = source.value.split("\n").length;
+    $("line-numbers").innerHTML = Array.from({ length: count }, (_, i) => bad.has(i + 1) ? `<span class="bad">${i + 1}</span>` : i + 1).join("\n");
+    renderColors();
+    syncScroll();
+  }
+  function boot(next) {
+    running = false;
+    waitingFor = null;
+    before = null;
+    init = next;
+    machine = next && new Machine(next);
+    inputLog = [];
+    memory.reset();
+    render();
+  }
+  function load() {
+    const text = source.value;
+    let errors = "";
+    let bad = /* @__PURE__ */ new Set();
+    let next = null;
+    program = null;
+    if (isWords(text)) {
+      try {
+        const { origin, start, words } = parseObject(text);
+        next = { start, memory: words.map((w, i) => [origin + i, w]) };
+      } catch (e) {
+        errors = e.message;
+      }
+    } else {
+      const result = assemble(text);
+      if (result.ok) {
+        const { origin, start, image } = result.program;
+        program = result.program;
+        next = { start, memory: image.flatMap((w, i) => w === null ? [] : [[origin + i, w]]) };
+      } else {
+        errors = result.errors.map((e) => `${e.line} 行目: ${e.message}`).join("\n");
+        bad = new Set(result.errors.map((e) => e.line));
+      }
+    }
+    $("errors").innerText = errors;
+    editing = next === null;
+    if (next) source.blur();
+    boot(next);
+    renderLineNumbers(bad);
+  }
+  function edit() {
+    editing = true;
+    running = false;
+    waitingFor = null;
+    balloon.close();
+    render();
+    renderLineNumbers();
+    source.focus();
+  }
+  function step(by = "step") {
+    if (!machine) return;
+    if (waitingFor === null) before = snapshot(machine);
+    if (by === "stage") machine.advance();
+    else machine.step();
+    settle(by);
+  }
+  function settle(by) {
+    waitingFor = machine?.status.kind === "waiting-input" ? by : null;
+    render();
+    if (waitingFor) $("input").focus();
+    else $("input").blur();
+  }
+  function run() {
+    if (running) {
+      running = false;
+      render();
+      return;
+    }
+    const target = machine;
+    if (!target) return;
+    if (waitingFor === null) before = snapshot(target);
+    running = true;
+    const chunk = () => {
+      if (!running || machine !== target) return;
+      const until = performance.now() + 12;
+      while (running && performance.now() < until) if (target.run(500)) running = false;
+      if (running) setTimeout(chunk);
+      else settle("run");
+    };
+    renderButtons(target);
+    $("status").textContent = statusText(target);
+    chunk();
+  }
+  function send(text) {
+    if (!machine || machine.finished || editing) return;
+    const outputs = machine.output.length;
+    if (text === null) {
+      machine.provideEof();
+    } else {
+      const invalid = machine.provideInput(text);
+      if (invalid !== null) {
+        $("status").textContent = `「${invalid}」は COMET II の文字の符号表にないので入力できない`;
+        return;
+      }
+    }
+    inputLog.push({ before: outputs, text: text ?? "（EOF）" });
+    $("input").value = "";
+    if (waitingFor === "run") run();
+    else if (waitingFor) step(waitingFor);
+    else renderConsole(machine);
+  }
+  function decode(bytes) {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return new TextDecoder("shift_jis").decode(bytes);
+    }
+  }
+  async function open(file) {
+    if (!/\.(cas|hex|txt)$/i.test(file.name)) {
+      $("status").textContent = `${file.name} は開けない。.cas か .hex のファイルを使う`;
+      return;
+    }
+    const text = decode(await file.arrayBuffer()).replace(/\r\n?/g, "\n");
+    edit();
+    source.select();
+    if (!document.execCommand("insertText", false, text) || source.value !== text) source.value = text;
+    source.setSelectionRange(0, 0);
+    source.scrollTop = 0;
+    load();
+  }
+  source.oninput = () => {
+    $("errors").textContent = "";
+    renderLineNumbers();
+    renderButtons(machine);
+    renderListing(machine);
+    completion.update();
+  };
+  source.onscroll = syncScroll;
+  function applyEdit(start, line, { from, to, text, caret }) {
+    if (text !== line.slice(from, to)) {
+      source.setSelectionRange(start + from, start + to);
+      if (!document.execCommand(text === "" ? "delete" : "insertText", false, text)) {
+        source.setRangeText(text);
+        source.dispatchEvent(new Event("input"));
+      }
+    }
+    source.setSelectionRange(start + caret, start + caret);
+  }
+  var completion = new CompletionBox($("completion"), source, $("colors"), applyEdit);
+  source.onkeydown = (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (isCompletionKey(e)) {
+      e.preventDefault();
+      completion.open();
+      return;
+    }
+    if (completion.key(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (e.key !== "Tab" || e.metaKey || e.ctrlKey || e.altKey) return;
+    const at = source.selectionDirection === "backward" ? source.selectionStart : source.selectionEnd;
+    const start = source.value.lastIndexOf("\n", at - 1) + 1;
+    const line = source.value.slice(start).split("\n", 1)[0];
+    if (e.shiftKey) {
+      const back = tabBack(line, at - start);
+      if (back === null) return;
+      e.preventDefault();
+      source.setSelectionRange(start + back, start + back);
+      return;
+    }
+    e.preventDefault();
+    applyEdit(start, line, tabForward(line, at - start));
+  };
+  source.addEventListener("compositionstart", () => $("paper").classList.add("composing"));
+  source.addEventListener("compositionend", () => {
+    $("paper").classList.remove("composing");
+    renderColors();
+  });
+  $("assemble").onclick = () => editing ? load() : edit();
+  $("step").onclick = () => step();
+  $("stage").onclick = () => step("stage");
+  $("run").onclick = run;
+  $("reset").onclick = () => boot(init);
+  $("input-form").onsubmit = (e) => {
+    e.preventDefault();
+    send($("input").value);
+  };
+  $("eof").onclick = () => send(null);
+  var notationButtons = [...$("notation").querySelectorAll("button")];
+  for (const b of notationButtons) {
+    b.onclick = () => {
+      for (const other2 of notationButtons) other2.setAttribute("aria-pressed", String(other2 === b));
+      memory.setNotation(b.dataset.notation);
+    };
+  }
+  var reference = $("reference");
+  reference.innerHTML = referenceHtml();
+  $("open-reference").onclick = () => {
+    balloon.close();
+    reference.showModal();
+    reference.scrollTop = 0;
+  };
+  $("close-reference").onclick = () => reference.close();
+  var theme = $("theme");
+  theme.value = document.documentElement.dataset.theme ?? "system";
+  theme.onchange = () => {
+    if (theme.value === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme.value;
+    try {
+      localStorage.setItem("casl-theme", theme.value);
+    } catch {
+    }
+    theme.blur();
+  };
+  var KEYS = { n: "step", s: "stage", r: "run", 0: "reset", e: "assemble" };
+  window.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229 || reference.open) return;
+    if (e.key === "Escape") {
+      balloon.close();
+      return;
+    }
+    let id = KEYS[e.key.toLowerCase()];
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      if (!editing) return;
+      id = "assemble";
+    } else if (editing || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, textarea, select")) {
+      return;
+    }
+    if (!id) return;
+    e.preventDefault();
+    if (e.repeat && id !== "step" && id !== "stage") return;
+    const button = $(id);
+    if (!button.disabled) button.click();
+  });
+  window.ondragover = (e) => {
+    if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+  };
+  window.ondrop = (e) => {
+    const file = e.dataTransfer?.files[0];
+    if (!file) return;
+    e.preventDefault();
+    void open(file);
+  };
+  renderLineNumbers();
+  render();
+})();
+</script>
+</body>
+</html>
