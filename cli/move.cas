@@ -1,0 +1,29 @@
+MAIN    START
+        OUT   CLEAR,CLRLEN
+NEXT    OUT   FRAME,FRMLEN    ; 前の * を空白で消し、隣に * を出す
+        LD    GR1,ONES
+        LAD   GR1,1,GR1       ; 一の位の文字を次の文字へ
+        CPA   GR1,=#003A      ; '9' の次まで来たか
+        JNZ   KEEP
+        LD    GR1,TENS
+        LAD   GR1,1,GR1       ; 十の位へ繰り上げる
+        ST    GR1,TENS
+        LAD   GR1,#0030       ; 一の位は '0' に戻す
+KEEP    ST    GR1,ONES
+        LD    GR1,LEFT
+        SUBA  GR1,=1
+        ST    GR1,LEFT
+        JNZ   NEXT
+        OUT   BOTTOM,BTMLEN
+        RET
+LEFT    DC    40              ; 動かす回数
+CLEAR   DC    #001B,'[2J'
+CLRLEN  DC    4
+FRAME   DC    #001B,'[5;'     ; 5 行目の
+TENS    DC    '0'             ; 桁の十の位
+ONES    DC    '1'             ; 桁の一の位
+        DC    'H *'
+FRMLEN  DC    9
+BOTTOM  DC    #001B,'[8;1H'
+BTMLEN  DC    6
+        END

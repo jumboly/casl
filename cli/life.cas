@@ -1,0 +1,85 @@
+MAIN    START
+        OUT   CLEAR,CLRLEN
+; ---- 盤面を文字に直して出す ----
+GEN     LAD   GR3,0           ; 文字を書く場所
+        LAD   GR4,0           ; マスの番号 0〜255
+DRAW    LD    GR0,NOW,GR4
+        JZE   DEAD
+        LAD   GR0,#0023       ; 生きているマスは #
+        JUMP  PUT
+DEAD    LAD   GR0,#002E       ; 死んでいるマスは .
+PUT     ST    GR0,TEXT,GR3
+        LAD   GR3,1,GR3
+        LAD   GR4,1,GR4
+        LD    GR0,GR4
+        AND   GR0,=15         ; 16 マスごとに行を変える
+        JNZ   DRAW
+        LAD   GR0,#000D       ; 行の頭へ
+        ST    GR0,TEXT,GR3
+        LAD   GR3,1,GR3
+        LAD   GR0,#000A       ; 次の行へ
+        ST    GR0,TEXT,GR3
+        LAD   GR3,1,GR3
+        CPA   GR4,=256
+        JNZ   DRAW
+        OUT   FRAME,FRMLEN
+; ---- 次の世代を NEW に作る ----
+        LAD   GR4,0
+CELL    LAD   GR5,0           ; 周りで生きている数
+        LAD   GR6,0
+COUNT   LD    GR1,AROUND,GR6
+        ADDA  GR1,GR4
+        AND   GR1,=255        ; 端は反対側につなげる
+        ADDA  GR5,NOW,GR1
+        LAD   GR6,1,GR6
+        CPA   GR6,=8
+        JNZ   COUNT
+        LAD   GR0,1
+        CPA   GR5,=3          ; 3 なら生きる
+        JZE   SAVE
+        LD    GR0,NOW,GR4
+        CPA   GR5,=2          ; 2 なら今のまま
+        JZE   SAVE
+        LAD   GR0,0           ; ほかは死ぬ
+SAVE    ST    GR0,NEW,GR4
+        LAD   GR4,1,GR4
+        CPA   GR4,=256
+        JNZ   CELL
+; ---- NEW を NOW へ写す ----
+        LAD   GR4,0
+COPY    LD    GR0,NEW,GR4
+        ST    GR0,NOW,GR4
+        LAD   GR4,1,GR4
+        CPA   GR4,=256
+        JNZ   COPY
+        LD    GR0,LEFT
+        SUBA  GR0,=1
+        ST    GR0,LEFT
+        JNZ   GEN
+        RET
+LEFT    DC    40              ; 出す世代の数
+CLEAR   DC    #001B,'[2J'
+CLRLEN  DC    4
+AROUND  DC    -17,-16,-15,-1,1,15,16,17
+; 盤面は 16 x 16。1 が生きているマス
+NOW     DC    0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+NEW     DS    256
+FRAME   DC    #001B,'[H'      ; 左上へ戻る。続けて盤面
+TEXT    DS    288
+FRMLEN  DC    291
+        END

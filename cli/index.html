@@ -163,5 +163,149 @@ SP  FF00  PR  FF00  OF 0  SF 0  ZF 1
 <p>元のソースと見比べると、完全には戻らない。戻らないものは、機械語に入っていなかったもの。</p>
 <ul><li><code>MSG</code> や <code>COUNT</code> という名前は無い。あるのは番地だけ。</li><li><code>OUT</code> は無い。広がった後の命令だけが残っている。</li><li><code>COUNT</code> の <code>0</code> は <code>NOP</code> になった。<code>0000</code> という語は、値の 0 とも、命令の <code>NOP</code> とも読める。どちらのつもりだったかは、どこにも書かれていない。</li><li><code>LAD GR1,1,GR1</code> の <code>1</code> は <code>#0001</code> になった。数なのか番地なのかも、書かれていない。</li><li><code>DS</code> とコメントも戻らない。<code>DS</code> の場所は、目印の値 <code>CDCD</code> の <code>DC</code> になる。</li></ul>
 <p>それでも、出てきた行だけを（左の番地と機械語は除いて）アセンブルし直すと、同じ機械語になる。CPU にとっては、これで全部そろっている。</p>
+<h3>6. 端末の画面を動かす</h3>
+<p>端末は、<code>001B</code>（ESC）で始まる決まった並びを受け取ると、文字として出さずに、操作として読む。これをエスケープシーケンスという。「画面を消す」命令は CPU にはなく、CPU はただ数を並べて送っている。意味を決めているのは、受け取る端末のほう。</p>
+<p><code>--raw</code> を付けると、<code>OUT</code> の文字を置き換えず、改行も足さずに、そのまま端末へ送る。付けないときは、<code>001B</code> のような文字にできない番号は <code>.</code> と表示する。<code>--wait 100</code> は、<code>OUT</code> のたびに 100 ミリ秒待つ。COMET II には時計がないので、<code>comet2</code> の側で待っている。止めるには Ctrl+C。</p>
+<div class="scroll"><table><thead><tr><th>並び</th><th>端末がすること</th></tr></thead><tbody><tr><td><code>ESC [2J</code></td><td>画面を消す</td></tr>
+<tr><td><code>ESC [H</code></td><td>左上へ移る</td></tr>
+<tr><td><code>ESC [5;10H</code></td><td>5 行目の 10 桁目へ移る</td></tr>
+<tr><td><code>ESC [31m</code></td><td>この後の文字を赤にする（32 は緑、33 は黄、34 は青、0 で元に戻す）</td></tr>
+<tr><td><code>ESC [?25l</code></td><td>カーソルを隠す（<code>ESC [?25h</code> で出す）</td></tr></tbody></table></div>
+<p>CASL II では、<code>ESC [2J</code> を <code>DC #001B,'[2J'</code> と書く。<code>IN</code> は Enter までの 1 行を読むので、キーを押した瞬間に動くものは作れない。このサイトのシミュレーターの画面では、エスケープシーケンスは効かず、<code>.</code> と表示される。</p>
+<p>例 1: 好きな位置に 1 文字出す。ソースは <a href="https://www.jumboly.jp/casl/cli/put.cas">https://www.jumboly.jp/casl/cli/put.cas</a> にもある。</p>
+<pre>MAIN    START
+        OUT   SCREEN,LEN
+        RET
+SCREEN  DC    #001B,'[2J'     ; 画面を消す
+        DC    #001B,'[5;10H'  ; 5 行目の 10 桁目へ
+        DC    '*'
+        DC    #001B,'[8;1H'   ; 8 行目の 1 桁目へ
+LEN     DC    18
+        END</pre>
+<pre>node casl2.mjs asm put.cas
+node comet2.mjs run put.hex --raw</pre>
+<ul><li>原理: 「画面を消す」「位置を決める」という命令は、CPU にはない。<code>001B</code> で始まる決まった並びを送ると、端末がそれを操作として読む。</li><li>試す所: <code>--raw</code> を外すと、送っている文字がそのまま見える。<code>[5;10H</code> の数字を書き換えると、<code>*</code> の位置が変わる。</li></ul>
+<p>例 2: 文字を右へ動かす。ソースは <a href="https://www.jumboly.jp/casl/cli/move.cas">https://www.jumboly.jp/casl/cli/move.cas</a> にもある。</p>
+<pre>MAIN    START
+        OUT   CLEAR,CLRLEN
+NEXT    OUT   FRAME,FRMLEN    ; 前の * を空白で消し、隣に * を出す
+        LD    GR1,ONES
+        LAD   GR1,1,GR1       ; 一の位の文字を次の文字へ
+        CPA   GR1,=#003A      ; '9' の次まで来たか
+        JNZ   KEEP
+        LD    GR1,TENS
+        LAD   GR1,1,GR1       ; 十の位へ繰り上げる
+        ST    GR1,TENS
+        LAD   GR1,#0030       ; 一の位は '0' に戻す
+KEEP    ST    GR1,ONES
+        LD    GR1,LEFT
+        SUBA  GR1,=1
+        ST    GR1,LEFT
+        JNZ   NEXT
+        OUT   BOTTOM,BTMLEN
+        RET
+LEFT    DC    40              ; 動かす回数
+CLEAR   DC    #001B,'[2J'
+CLRLEN  DC    4
+FRAME   DC    #001B,'[5;'     ; 5 行目の
+TENS    DC    '0'             ; 桁の十の位
+ONES    DC    '1'             ; 桁の一の位
+        DC    'H *'
+FRMLEN  DC    9
+BOTTOM  DC    #001B,'[8;1H'
+BTMLEN  DC    6
+        END</pre>
+<pre>node casl2.mjs asm move.cas
+node comet2.mjs run move.hex --raw --wait 50</pre>
+<ul><li>原理: 画面の中で物が動いているのではない。古い所を空白で消し、隣に書き直しているだけ。位置も文字で送るので、<code>TENS</code> と <code>ONES</code> を数字の文字のまま 1 ずつ進めている。</li><li>試す所: <code>--wait 500</code> にすると、1 回ずつ書き直しているのが見える。<code>FRAME</code> の空白を <code>.</code> に変えると、通った跡が残る。</li></ul>
+<p>例 3: ライフゲーム。ソースは <a href="https://www.jumboly.jp/casl/cli/life.cas">https://www.jumboly.jp/casl/cli/life.cas</a> にもある。</p>
+<pre>MAIN    START
+        OUT   CLEAR,CLRLEN
+; ---- 盤面を文字に直して出す ----
+GEN     LAD   GR3,0           ; 文字を書く場所
+        LAD   GR4,0           ; マスの番号 0〜255
+DRAW    LD    GR0,NOW,GR4
+        JZE   DEAD
+        LAD   GR0,#0023       ; 生きているマスは #
+        JUMP  PUT
+DEAD    LAD   GR0,#002E       ; 死んでいるマスは .
+PUT     ST    GR0,TEXT,GR3
+        LAD   GR3,1,GR3
+        LAD   GR4,1,GR4
+        LD    GR0,GR4
+        AND   GR0,=15         ; 16 マスごとに行を変える
+        JNZ   DRAW
+        LAD   GR0,#000D       ; 行の頭へ
+        ST    GR0,TEXT,GR3
+        LAD   GR3,1,GR3
+        LAD   GR0,#000A       ; 次の行へ
+        ST    GR0,TEXT,GR3
+        LAD   GR3,1,GR3
+        CPA   GR4,=256
+        JNZ   DRAW
+        OUT   FRAME,FRMLEN
+; ---- 次の世代を NEW に作る ----
+        LAD   GR4,0
+CELL    LAD   GR5,0           ; 周りで生きている数
+        LAD   GR6,0
+COUNT   LD    GR1,AROUND,GR6
+        ADDA  GR1,GR4
+        AND   GR1,=255        ; 端は反対側につなげる
+        ADDA  GR5,NOW,GR1
+        LAD   GR6,1,GR6
+        CPA   GR6,=8
+        JNZ   COUNT
+        LAD   GR0,1
+        CPA   GR5,=3          ; 3 なら生きる
+        JZE   SAVE
+        LD    GR0,NOW,GR4
+        CPA   GR5,=2          ; 2 なら今のまま
+        JZE   SAVE
+        LAD   GR0,0           ; ほかは死ぬ
+SAVE    ST    GR0,NEW,GR4
+        LAD   GR4,1,GR4
+        CPA   GR4,=256
+        JNZ   CELL
+; ---- NEW を NOW へ写す ----
+        LAD   GR4,0
+COPY    LD    GR0,NEW,GR4
+        ST    GR0,NOW,GR4
+        LAD   GR4,1,GR4
+        CPA   GR4,=256
+        JNZ   COPY
+        LD    GR0,LEFT
+        SUBA  GR0,=1
+        ST    GR0,LEFT
+        JNZ   GEN
+        RET
+LEFT    DC    40              ; 出す世代の数
+CLEAR   DC    #001B,'[2J'
+CLRLEN  DC    4
+AROUND  DC    -17,-16,-15,-1,1,15,16,17
+; 盤面は 16 x 16。1 が生きているマス
+NOW     DC    0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        DC    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+NEW     DS    256
+FRAME   DC    #001B,'[H'      ; 左上へ戻る。続けて盤面
+TEXT    DS    288
+FRMLEN  DC    291
+        END</pre>
+<pre>node casl2.mjs asm life.cas
+node comet2.mjs run life.hex --raw --wait 100</pre>
+<ul><li>原理: 盤面は 256 個の数の並びで、縦も横もない。<code>-16</code> が真上、<code>+16</code> が真下という決めごとだけで、平らな並びを盤面として扱っている。</li><li>試す所: <code>NOW</code> の 1 の位置を変えると、別の形から始まる。<code>LEFT</code> は世代の数。<code>dump</code> で見ると、盤面がただの 0 と 1 の並びだと分かる。</li></ul>
 </main></body>
 </html>

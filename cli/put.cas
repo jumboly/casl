@@ -1,0 +1,9 @@
+MAIN    START
+        OUT   SCREEN,LEN
+        RET
+SCREEN  DC    #001B,'[2J'     ; 画面を消す
+        DC    #001B,'[5;10H'  ; 5 行目の 10 桁目へ
+        DC    '*'
+        DC    #001B,'[8;1H'   ; 8 行目の 1 桁目へ
+LEN     DC    18
+        END

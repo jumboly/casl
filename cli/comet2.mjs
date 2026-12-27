@@ -2,6 +2,7 @@
 
 // src/cli/comet2.ts
 import { createInterface } from "node:readline";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 
 // src/core/charset.ts
 var KANA_FIRST = 161;
@@ -616,6 +617,8 @@ var USAGE = `使い方:
   comet2 run 機械語.hex --dump    実行した後のメモリも 16 進で表示する
   comet2 run 機械語.hex --trace   1 命令ごとに、実行した命令と変わった値を表示する
   comet2 run 機械語.hex --max 50  50 命令で打ち切る（--trace だけなら 1000 命令）
+  comet2 run 機械語.hex --raw     OUT の文字をそのまま端末へ送る（エスケープシーケンスが効く）
+  comet2 run 機械語.hex --wait 100  OUT のたびに 100 ミリ秒待つ
   comet2 dump 機械語.hex          実行せず、メモリに置いた直後を 16 進で表示する
 機械語のファイルは casl2 で作る。`;
 var load = ({ origin, start: start2, words }) => new Machine({ start: start2, memory: words.map((w, i) => [origin + i, w]) });
@@ -647,25 +650,44 @@ function traceLine(steps, r) {
   const shown = rest > 0 ? [...changes.slice(0, MAX_CHANGES), `ほか ${rest} 箇所`] : changes;
   return `${String(steps).padStart(4)}  ${hex4(r.address)}  ${words.map(hex4).join(" ").padEnd(9)}  ${text.padEnd(22)}  ${shown.join("、")}`.trimEnd();
 }
+var rawText = (codes) => codes.map((c) => decodeChar(c) ?? (c < 32 || c === 127 ? String.fromCharCode(c) : ".")).join("");
+var RESTORE = "\x1B[0m\x1B[?25h";
 async function run(path, options) {
   const object = readObject(path);
-  const { origin, words } = object;
   const machine = load(object);
   const reader = createInterface({ input: process.stdin, terminal: false });
   const lines = reader[Symbol.asyncIterator]();
   let shown = 0;
+  const screen = options.raw && process.stdout.isTTY;
+  const interrupted = () => {
+    process.stdout.write(`${RESTORE}
+`);
+    process.exit(130);
+  };
+  if (screen) process.once("SIGINT", interrupted);
   if (options.trace) console.log("命令  番地  機械語     読み直した命令          変わった値");
   try {
     for (; ; ) {
-      if (!options.trace) machine.run(Math.min(1e4, options.max - machine.steps));
-      else if (machine.step()) console.log(traceLine(machine.steps, machine.record));
-      for (; shown < machine.output.length; shown++) console.log(`${options.trace ? "出力> " : ""}${machine.output[shown].text}`);
+      if (options.trace) {
+        if (machine.step()) console.log(traceLine(machine.steps, machine.record));
+      } else {
+        const end = Math.min(machine.steps + 1e4, options.max);
+        while (machine.steps < end && machine.output.length === shown && machine.step()) ;
+      }
+      const printed = machine.output.length > shown;
+      for (; shown < machine.output.length; shown++) {
+        const { codes, text } = machine.output[shown];
+        if (options.raw) process.stdout.write(rawText(codes));
+        else console.log(`${options.trace ? "出力> " : ""}${text}`);
+      }
+      if (printed && options.wait > 0) await sleep(options.wait);
+      else if (screen) await setImmediate();
       if (machine.finished || machine.steps >= options.max) break;
       if (machine.status.kind !== "waiting-input") continue;
-      if (process.stdin.isTTY) process.stdout.write("> ");
+      if (process.stdin.isTTY && !options.raw) process.stdout.write("> ");
       const next = await lines.next();
       if (next.done) {
-        if (process.stdin.isTTY) console.log();
+        if (process.stdin.isTTY && !options.raw) console.log();
         machine.provideEof();
         continue;
       }
@@ -680,7 +702,15 @@ async function run(path, options) {
     }
   } finally {
     reader.close();
+    process.off("SIGINT", interrupted);
+    if (screen) process.stdout.write(RESTORE);
   }
+  if (!options.raw) report(machine, object, options.dump);
+  if (machine.status.kind === "error") throw new CliError(`停止: ${machine.status.message}（${machine.steps} 命令）`);
+  if (!machine.finished) throw new CliError(`${machine.steps} 命令で打ち切った。プログラムはまだ終わっていない（--max で数を変えられる）`);
+  if (!options.raw) console.log(`終了（${machine.steps} 命令）`);
+}
+function report(machine, { origin, words }, withDump) {
   const { of, sf, zf } = machine.flags;
   console.log("----");
   console.log(Array.from(machine.gr, (v, n) => `GR${n} ${hex4(v)}`).join("  "));
@@ -692,20 +722,18 @@ async function run(path, options) {
   const LIMIT = 16;
   for (const line of changed.slice(0, LIMIT)) console.log(line);
   if (changed.length > LIMIT) console.log(`ほか ${changed.length - LIMIT} 箇所`);
-  if (options.dump) console.log(`
+  if (withDump) console.log(`
 ${dump(machine)}
 `);
-  if (machine.status.kind === "error") throw new CliError(`停止: ${machine.status.message}（${machine.steps} 命令）`);
-  if (!machine.finished) throw new CliError(`${machine.steps} 命令で打ち切った。プログラムはまだ終わっていない（--max で数を変えられる）`);
-  console.log(`終了（${machine.steps} 命令）`);
 }
 await start(async ([command, ...rest]) => {
   if (command === void 0 || command === "help" || command === "--help" || command === "-h") return console.log(USAGE);
   if (command === "asm" || command === "disasm") throw new CliError(`${command} は casl2 のコマンド。casl2 ${command} ${command === "asm" ? "ソース.cas" : "機械語.hex"} と打つ`);
-  const known = new Set(command === "run" ? ["--dump", "--trace", "--max"] : []);
+  const known = new Set(command === "run" ? ["--dump", "--trace", "--max", "--raw", "--wait"] : []);
   const paths = [];
   const given = /* @__PURE__ */ new Set();
   let max = null;
+  let wait = 0;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (!arg.startsWith("--")) {
@@ -714,8 +742,13 @@ await start(async ([command, ...rest]) => {
     }
     if (!known.has(arg)) throw new CliError(USAGE);
     given.add(arg);
-    if (arg !== "--max") continue;
+    if (arg !== "--max" && arg !== "--wait") continue;
     const value = rest[++i] ?? "";
+    if (arg === "--wait") {
+      if (!/^\d{1,5}$/.test(value)) throw new CliError("--wait の後ろには、待つ長さをミリ秒で書く。例: --wait 100");
+      wait = Number(value);
+      continue;
+    }
     if (!/^[1-9]\d{0,14}$/.test(value)) throw new CliError("--max の後ろには、命令の数を 1 以上の整数で書く。例: --max 50");
     max = Number(value);
   }
@@ -723,7 +756,9 @@ await start(async ([command, ...rest]) => {
   if (path === void 0 || paths.length > 1) throw new CliError(USAGE);
   if (command === "run") {
     const trace = given.has("--trace");
-    return run(path, { dump: given.has("--dump"), trace, max: max ?? (trace ? 1e3 : Infinity) });
+    const raw = given.has("--raw");
+    if (raw && (trace || given.has("--dump"))) throw new CliError("--raw は画面をプログラムに任せるので、--trace や --dump と一緒には使えない");
+    return run(path, { dump: given.has("--dump"), trace, raw, wait, max: max ?? (trace ? 1e3 : Infinity) });
   }
   if (command === "dump") return console.log(dump(load(readObject(path))));
   throw new CliError(USAGE);
