@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 
-// src/cli/casl.ts
-import { readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+// src/cli/comet2.ts
 import { createInterface } from "node:readline";
 
 // src/core/charset.ts
@@ -86,9 +84,6 @@ var byOp = new Map(INSTRUCTIONS.map((d) => [d.op, d]));
 function findByOp(op) {
   return byOp.get(op);
 }
-function findByName(name) {
-  return INSTRUCTIONS.filter((d) => d.name === name);
-}
 var DEFAULT_ORIGIN = 4096;
 var UNWRITTEN = 52685;
 var OS_ADDRESS = 65280;
@@ -103,369 +98,6 @@ function toSigned(value) {
   return value & 32768 ? value - 65536 : value;
 }
 
-// src/core/assembler.ts
-var LABEL = /^[A-Z][A-Z0-9]{0,7}$/;
-var REGISTER = /^GR[0-7]$/;
-var DECIMAL = /^-?[0-9]+$/;
-var HEX = /^#[0-9A-F]{4}$/;
-var NO_OPERAND = /* @__PURE__ */ new Set(["END", "RPUSH", "RPOP", "NOP", "RET"]);
-var LineError = class extends Error {
-};
-function isBlank(ch) {
-  return ch === " " || ch === "	";
-}
-function checkLabel(label) {
-  if (REGISTER.test(label)) throw new LineError(`${label} は予約語なのでラベルに使えない`);
-  if (!LABEL.test(label)) {
-    throw new LineError(`ラベル「${label}」が不正。英大文字で始まる英大文字・数字の 1〜8 文字で書く`);
-  }
-}
-function scanOperands(text) {
-  const parts = [];
-  let current = "";
-  let quoted = false;
-  for (const ch of text) {
-    if (ch === "'") quoted = !quoted;
-    if (!quoted && isBlank(ch)) break;
-    if (!quoted && ch === ",") {
-      parts.push(current);
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  if (quoted) throw new LineError("文字定数のアポストロフィが閉じていない");
-  parts.push(current);
-  if (parts.some((p) => p === "")) {
-    throw new LineError("オペランドが空。コンマの前後に空白は書けない（空白から後ろはコメントになる）");
-  }
-  return parts;
-}
-function parseLine(text) {
-  const trimmed = text.replace(/^[ \t]+/, "");
-  if (trimmed === "") return "blank";
-  if (trimmed.startsWith(";")) return "comment";
-  let pos = 0;
-  const word = () => {
-    const from = pos;
-    while (pos < text.length && !isBlank(text[pos])) pos++;
-    return text.slice(from, pos);
-  };
-  const skip = () => {
-    while (isBlank(text[pos])) pos++;
-  };
-  const label = isBlank(text[0]) ? null : word();
-  skip();
-  const code = word();
-  skip();
-  const rest = text.slice(pos);
-  if (`${label ?? ""}${code}`.includes("　")) throw new LineError("全角の空白がある。半角の空白で区切る");
-  if (label !== null) checkLabel(label);
-  if (code === "" || code.startsWith(";")) {
-    throw new LineError("命令コードがない。ラベルだけの行は書けない（番地に名前だけ付けるなら DS 0 を使う）");
-  }
-  if (NO_OPERAND.has(code)) {
-    if (rest !== "" && !rest.startsWith(";")) {
-      throw new LineError(`${code} はオペランドをとらない。コメントは ; から書く`);
-    }
-    return { label, code, operands: [] };
-  }
-  const operands = rest === "" || rest.startsWith(";") ? [] : scanOperands(rest);
-  return { label, code, operands };
-}
-function parseString(text) {
-  const body = text.slice(1, -1);
-  if (text.length < 2 || !text.endsWith("'") || /'/.test(body.replaceAll("''", ""))) {
-    throw new LineError(`文字定数 ${text} が不正。アポストロフィ自体は 2 個続けて書く`);
-  }
-  const encoded = encodeText(body.replaceAll("''", "'"));
-  if ("invalid" in encoded) {
-    throw new LineError(`「${encoded.invalid}」は文字の符号表（JIS X 0201）にない`);
-  }
-  if (encoded.codes.length === 0) throw new LineError("文字定数は 1 文字以上必要");
-  return encoded.codes;
-}
-function parseDecimal(text) {
-  return Number(BigInt.asUintN(16, BigInt(text)));
-}
-function parseHex(text) {
-  if (!HEX.test(text)) throw new LineError(`16進定数 ${text} が不正。# に続けて 4 桁（0〜9、A〜F）で書く`);
-  return Number.parseInt(text.slice(1), 16);
-}
-function parseConstant(text, allowLabel) {
-  if (text.startsWith("'")) return parseString(text);
-  if (text.startsWith("#")) return [parseHex(text)];
-  if (DECIMAL.test(text)) return [parseDecimal(text)];
-  if (!allowLabel) throw new LineError(`リテラル =${text} が不正。10進・16進・文字定数だけを書ける`);
-  checkLabel(text);
-  return [{ label: text }];
-}
-var NOTHING = "メモリには何も残らない";
-var Assembler = class {
-  origin;
-  errors = [];
-  labels = /* @__PURE__ */ new Map();
-  items = [];
-  literals = [];
-  location;
-  name = "";
-  startLabel = null;
-  startLine = 0;
-  ended = false;
-  constructor(origin) {
-    this.origin = origin;
-    this.location = origin;
-  }
-  emit(line2, text, kind, words = [], reserved = 0, note = "") {
-    this.items.push({ line: line2, text, kind, words, reserved, note, address: this.location });
-    this.location += words.length + reserved;
-  }
-  define(label) {
-    if (label === null) return;
-    if (this.labels.has(label) || label === this.name) throw new LineError(`ラベル ${label} が二重に定義されている`);
-    this.labels.set(label, this.location);
-  }
-  address(line2, text) {
-    if (text.startsWith("=")) {
-      const constant = text.slice(1);
-      const words = parseConstant(constant, false);
-      const key = `=${this.literals.length}`;
-      this.literals.push({ line: line2, text: constant, words, key });
-      return { label: key };
-    }
-    if (text.startsWith("'")) throw new LineError("アドレスに文字定数は書けない（リテラルなら = を付ける）");
-    if (REGISTER.test(text)) throw new LineError(`${text} の位置にはアドレスが必要`);
-    if (DECIMAL.test(text) && (Number(text) < -32768 || Number(text) > 65535)) {
-      throw new LineError(`アドレス ${text} は 16 ビットに収まらない（0〜65535）`);
-    }
-    return parseConstant(text, true)[0];
-  }
-  register(text) {
-    if (text === void 0 || !REGISTER.test(text)) {
-      throw new LineError(`「${text ?? ""}」の位置には GR0〜GR7 が必要`);
-    }
-    return Number(text[2]);
-  }
-  index(text) {
-    if (text === void 0) return 0;
-    const n = this.register(text);
-    if (n === 0) throw new LineError("GR0 は指標レジスタに使えない（GR1〜GR7）");
-    return n;
-  }
-  machine(line2, code, ops) {
-    const candidates = findByName(code);
-    if (candidates.length === 0) throw new LineError(`命令コード「${code}」は存在しない`);
-    const pick = (form) => candidates.find((d) => d.form === form);
-    const count = (min, max) => {
-      if (ops.length < min || ops.length > max) {
-        throw new LineError(`${code} のオペランドの数が合わない（${ops.length} 個）`);
-      }
-    };
-    const first = (d, high, low) => d.op << 8 | high << 4 | low;
-    const none = pick("none");
-    if (none) return [first(none, 0, 0)];
-    const single = pick("r");
-    if (single) {
-      count(1, 1);
-      return [first(single, this.register(ops[0]), 0)];
-    }
-    const jump = pick("adr,x");
-    if (jump) {
-      count(1, 2);
-      return [first(jump, 0, this.index(ops[1])), this.address(line2, ops[0])];
-    }
-    count(2, 3);
-    const r = this.register(ops[0]);
-    const registers = pick("r1,r2");
-    if (registers && ops.length === 2 && REGISTER.test(ops[1])) {
-      return [first(registers, r, this.register(ops[1]))];
-    }
-    const memory = pick("r,adr,x");
-    return [first(memory, r, this.index(ops[2])), this.address(line2, ops[1])];
-  }
-  macro(line2, code, ops, text) {
-    let lines;
-    if (code === "IN" || code === "OUT") {
-      if (ops.length !== 2) throw new LineError(`${code} は「領域,文字長領域」の 2 つのラベルが必要`);
-      ops.forEach(checkLabel);
-      lines = [
-        "PUSH 0,GR1",
-        "PUSH 0,GR2",
-        `LAD GR1,${ops[0]}`,
-        `LAD GR2,${ops[1]}`,
-        `SVC ${code === "IN" ? SVC_IN : SVC_OUT}`,
-        "POP GR2",
-        "POP GR1"
-      ];
-    } else if (code === "RPUSH") {
-      lines = [1, 2, 3, 4, 5, 6, 7].map((n) => `PUSH 0,GR${n}`);
-    } else if (code === "RPOP") {
-      lines = [7, 6, 5, 4, 3, 2, 1].map((n) => `POP GR${n}`);
-    } else {
-      return false;
-    }
-    this.emit(line2, text, "macro", [], 0, `この行自体は残らない。下の ${lines.length} 命令に展開される`);
-    for (const expanded of lines) {
-      const [name, operand] = expanded.split(" ");
-      this.emit(line2, expanded, "expansion", this.machine(line2, name, operand.split(",")), 0, `${code} の展開`);
-    }
-    return true;
-  }
-  literalPool() {
-    for (const lit of this.literals) {
-      this.labels.set(lit.key, this.location);
-      this.emit(lit.line, `DC ${lit.text}`, "literal", lit.words, 0, `${lit.line} 行目の =${lit.text} から生成`);
-    }
-  }
-  statement(line2, text) {
-    const parsed = parseLine(text);
-    if (parsed === "blank" || parsed === "comment") {
-      this.emit(line2, text, parsed, [], 0, parsed === "comment" ? NOTHING : "");
-      return;
-    }
-    const { label, code, operands } = parsed;
-    if (this.ended) throw new LineError("END より後ろに命令は書けない（1 つのソースに 1 プログラム）");
-    if (code === "START") {
-      if (this.startLine !== 0) throw new LineError("START が 2 つある（1 つのソースに 1 プログラム）");
-      this.startLine = line2;
-      if (label === null) throw new LineError("START にはラベル（プログラムの入口名）が必要");
-      if (operands.length > 1) throw new LineError("START のオペランドは実行開始番地のラベル 1 つだけ");
-      this.name = label;
-      if (operands[0] !== void 0) {
-        checkLabel(operands[0]);
-        this.startLabel = operands[0];
-      }
-      this.emit(line2, text, "start", [], 0, NOTHING);
-      return;
-    }
-    if (this.startLine === 0) {
-      this.startLine = line2;
-      this.errors.push({ line: line2, message: "プログラムの先頭に START がない" });
-    }
-    if (code === "END") {
-      if (label !== null) throw new LineError("END にラベルは付けられない");
-      this.literalPool();
-      this.ended = true;
-      this.emit(line2, text, "end", [], 0, NOTHING);
-      return;
-    }
-    this.define(label);
-    if (code === "DS") {
-      if (operands.length !== 1 || !/^[0-9]+$/.test(operands[0])) {
-        throw new LineError("DS には語数を 0 以上の 10 進数で書く");
-      }
-      const size = Number(operands[0]);
-      if (size > 65536) throw new LineError("DS の語数が主記憶の容量（65536 語）を超えている");
-      const note = size === 0 ? `領域も確保しない。${NOTHING}${label ? "（ラベルは有効）" : ""}` : `${size} 語の場所を空けるだけ。値は書かない`;
-      this.emit(line2, text, "ds", [], size, note);
-      return;
-    }
-    if (code === "DC") {
-      if (operands.length === 0) throw new LineError("DC には定数が必要");
-      const words = operands.flatMap((o) => parseConstant(o, true));
-      this.emit(line2, text, "dc", words, 0, "命令ではない。値をここに置くだけ");
-      return;
-    }
-    if (this.macro(line2, code, operands, text)) return;
-    this.emit(line2, text, "machine", this.machine(line2, code, operands));
-  }
-  guard(line2, action) {
-    try {
-      action();
-    } catch (e) {
-      if (!(e instanceof LineError)) throw e;
-      this.errors.push({ line: line2, message: e.message });
-    }
-  }
-  assemble(source) {
-    const lines = source.replace(/\r\n?/g, "\n").split("\n");
-    lines.forEach((text, i) => this.guard(i + 1, () => this.statement(i + 1, text)));
-    if (this.startLine === 0) this.errors.push({ line: 1, message: "START がない" });
-    if (!this.ended) this.errors.push({ line: lines.length, message: "END がない" });
-    if (this.location > PROGRAM_LIMIT) {
-      this.errors.push({ line: lines.length, message: "プログラムが大きすぎて主記憶のプログラム用の範囲に収まらない" });
-    }
-    let start = this.origin;
-    if (this.startLabel !== null) {
-      const address = this.labels.get(this.startLabel);
-      if (address === void 0) {
-        this.errors.push({ line: this.startLine, message: `実行開始番地 ${this.startLabel} が定義されていない` });
-      } else {
-        start = address;
-      }
-    }
-    if (this.name !== "") this.labels.set(this.name, start);
-    const image = [];
-    const listing = [];
-    for (const item of this.items) {
-      const words = item.words.map((w) => {
-        if (typeof w === "number") return w;
-        const address = this.labels.get(w.label);
-        if (address === void 0) {
-          this.errors.push({ line: item.line, message: `ラベル ${w.label} が定義されていない（別プログラムとの連係は未対応）` });
-          return 0;
-        }
-        return address;
-      });
-      for (const w of words) image.push(w);
-      for (let i = 0; i < item.reserved; i++) image.push(null);
-      const occupies = words.length + item.reserved > 0;
-      listing.push({
-        line: item.line,
-        text: item.text,
-        kind: item.kind,
-        words,
-        reserved: item.reserved,
-        note: item.note,
-        // リテラルの番地は名前を持たないので、ラベルには数えない。
-        fromLabel: item.words.map((w) => typeof w !== "number" && !w.label.startsWith("=")),
-        address: occupies ? item.address : null
-      });
-    }
-    if (this.errors.length > 0) {
-      return { ok: false, errors: this.errors.toSorted((a, b) => a.line - b.line) };
-    }
-    const labels = new Map([...this.labels].filter(([name]) => !name.startsWith("=")));
-    return { ok: true, program: { name: this.name, origin: this.origin, start, image, labels, listing } };
-  }
-};
-function assemble(source, options = {}) {
-  return new Assembler(options.origin ?? DEFAULT_ORIGIN).assemble(source);
-}
-
-// src/core/disassemble.ts
-var line = (label, code, operand) => `${label.padEnd(8)}${code.padEnd(6)}${operand}`.trimEnd();
-function decode(word, next) {
-  const def2 = findByOp(word >> 8);
-  const r = word >> 4 & 15;
-  const x = word & 15;
-  if (!def2 || r > 7 || x > 7) return null;
-  const { name, form, length } = def2;
-  const usesR = form === "r" || form === "r1,r2" || form === "r,adr,x";
-  const usesX = form !== "none" && form !== "r";
-  if (!usesR && r !== 0 || !usesX && x !== 0) return null;
-  const operands = usesR ? [`GR${r}`] : [];
-  if (form === "r1,r2") operands.push(`GR${x}`);
-  if (length === 2) {
-    if (next === void 0) return null;
-    operands.push(`#${hex4(next)}`);
-    if (x !== 0) operands.push(`GR${x}`);
-  }
-  return { name, operand: operands.join(","), length };
-}
-function disassemble({ origin, start, words }) {
-  const entry = start > origin && start < origin + words.length ? start - origin : null;
-  const rows = [{ address: null, words: [], text: line("MAIN", "START", entry === null ? "" : "BEGIN") }];
-  for (let i = 0; i < words.length; ) {
-    const word = words[i];
-    const found = decode(word, i + 1 === entry ? void 0 : words[i + 1]);
-    const { name, operand, length } = found ?? { name: "DC", operand: `#${hex4(word)}`, length: 1 };
-    rows.push({ address: origin + i, words: words.slice(i, i + length), text: line(i === entry ? "BEGIN" : "", name, operand) });
-    i += length;
-  }
-  return [...rows, { address: null, words: [], text: line("", "END", "") }];
-}
-
 // src/core/machine.ts
 var EOF = /* @__PURE__ */ Symbol("eof");
 function arithmetic(value) {
@@ -474,9 +106,9 @@ function arithmetic(value) {
 function logical(value) {
   return { value: value & 65535, of: value < 0 || value > 65535 ? 1 : 0 };
 }
-function shift(name, start, count) {
+function shift(name, start2, count) {
   const out = [];
-  let v = start;
+  let v = start2;
   for (let i = 0; i < Math.min(count, 17); i++) {
     const sign = v & 32768;
     switch (name) {
@@ -518,8 +150,8 @@ var Machine = class {
   constructor(init) {
     for (const [address, value] of init.memory ?? []) this.store(address, value);
     for (const [n, value] of Object.entries(init.gr ?? {})) this.gr[Number(n)] = value;
-    for (const line2 of init.input ?? []) {
-      const invalid = this.provideInput(line2);
+    for (const line of init.input ?? []) {
+      const invalid = this.provideInput(line);
       if (invalid !== null) throw new Error(`入力の「${invalid}」は文字の符号表にない`);
     }
     this.sp = OS_ADDRESS - 1;
@@ -537,8 +169,8 @@ var Machine = class {
     return this.status.kind === "halted" || this.status.kind === "error";
   }
   /** 1 レコードを入力待ち行列に入れる。符号化できない文字があれば、入れずにその文字を返す。 */
-  provideInput(line2) {
-    const encoded = encodeText(line2);
+  provideInput(line) {
+    const encoded = encodeText(line);
     if ("invalid" in encoded) return encoded.invalid;
     this.input.push(encoded.codes);
     this.wake();
@@ -817,15 +449,15 @@ var Machine = class {
     const buffer = this.gr[1];
     const lengthAt = this.gr[2];
     if (code === SVC_IN) {
-      const line2 = this.input.shift();
-      if (line2 === void 0) {
+      const line = this.input.shift();
+      if (line === void 0) {
         this.status = { kind: "waiting-input" };
         return false;
       }
-      if (line2 === EOF) {
+      if (line === EOF) {
         this.write(record, { kind: "mem", address: lengthAt }, 65535, "os");
       } else {
-        const stored = line2.slice(0, IN_BUFFER_WORDS);
+        const stored = line.slice(0, IN_BUFFER_WORDS);
         stored.forEach((c, i) => this.write(record, { kind: "mem", address: buffer + i & 65535 }, c, "os"));
         this.write(record, { kind: "mem", address: lengthAt }, stored.length, "os");
       }
@@ -850,14 +482,6 @@ var Machine = class {
 
 // src/core/object.ts
 var HEADER = /^;\s*origin=([0-9A-F]{4})\s+start=([0-9A-F]{4})\s*$/im;
-var WORDS_PER_LINE = 8;
-function formatObject(program) {
-  const lines = [`; origin=${hex4(program.origin)} start=${hex4(program.start)}`];
-  const words = program.image.map((w) => hex4(w ?? UNWRITTEN));
-  for (let i = 0; i < words.length; i += WORDS_PER_LINE) lines.push(words.slice(i, i + WORDS_PER_LINE).join(" "));
-  return `${lines.join("\n")}
-`;
-}
 function readHeader(text) {
   const match = HEADER.exec(text);
   return match && { origin: Number.parseInt(match[1], 16), start: Number.parseInt(match[2], 16) };
@@ -875,8 +499,8 @@ function parseWords(text, origin) {
   return tokens.map((t) => Number.parseInt(t, 16));
 }
 function parseObject(text) {
-  const { origin, start } = readHeader(text) ?? { origin: DEFAULT_ORIGIN, start: DEFAULT_ORIGIN };
-  return { origin, start, words: parseWords(text, origin) };
+  const { origin, start: start2 } = readHeader(text) ?? { origin: DEFAULT_ORIGIN, start: DEFAULT_ORIGIN };
+  return { origin, start: start2, words: parseWords(text, origin) };
 }
 
 // src/ui/format.ts
@@ -905,13 +529,9 @@ function dumpLines(rows, perLine) {
   return lines;
 }
 
-// src/cli/casl.ts
-var USAGE = `使い方:
-  casl asm ソース.cas           ソースを機械語のファイル（ソース.hex）にする
-  casl run 機械語.hex           機械語のファイルをメモリに置いて実行する
-  casl run 機械語.hex --dump    実行した後のメモリも 16 進で表示する
-  casl dump 機械語.hex          実行せず、メモリに置いた直後を 16 進で表示する
-  casl disasm 機械語.hex        機械語のファイルを CASL II の行に読み直して表示する（逆アセンブル）`;
+// src/cli/common.ts
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 var CliError = class extends Error {
 };
 function read(path) {
@@ -922,36 +542,10 @@ function read(path) {
     throw new CliError(missing ? `${path} が見つからない` : `${path} を読めない（${e.message}）`);
   }
 }
-function listingLines(row) {
-  const text = row.kind === "expansion" || row.kind === "literal" ? `          ${row.text}` : row.text;
-  if (row.kind === "blank") return [""];
-  if (row.address === null) return [`----  語なし     ${text}`];
-  if (row.words.length === 0) return [`${hex4(row.address)}  (${row.reserved})`.padEnd(17) + text];
-  const lines = [];
-  for (let i = 0; i < row.words.length; i += 2) {
-    const words = row.words.slice(i, i + 2).map(hex4).join(" ").padEnd(9);
-    lines.push(`${hex4(row.address + i)}  ${words}  ${i === 0 ? text : ""}`.trimEnd());
-  }
-  return lines;
-}
-function asm(path) {
-  if (/\.hex$/i.test(path)) throw new CliError(`${path} は機械語のファイル。asm にはソース（.cas）を渡す`);
-  const result = assemble(read(path));
-  if (!result.ok) {
-    throw new CliError(result.errors.map((e) => `${path}:${e.line}: ${e.message}`).join("\n"));
-  }
-  const { program } = result;
-  const out = `${path.replace(/\.[^./\\]*$/, "")}.hex`;
-  writeFileSync(out, formatObject(program));
-  const rows = program.listing.at(-1)?.kind === "blank" ? program.listing.slice(0, -1) : program.listing;
-  console.log(rows.flatMap(listingLines).join("\n"));
-  console.log(`
-${out} に ${program.image.length} 語を書いた`);
-}
 function readObject(path) {
   if (/\.cas$/i.test(path)) {
     const hex = basename(path).replace(/\.cas$/i, ".hex");
-    throw new CliError(`${path} はソースで、機械語ではない。先に casl asm で ${hex} を作る`);
+    throw new CliError(`${path} はソースで、機械語ではない。先に casl2 asm で ${hex} を作る`);
   }
   try {
     return parseObject(read(path));
@@ -959,13 +553,23 @@ function readObject(path) {
     throw e instanceof CliError ? e : new CliError(`${path}: ${e.message}`);
   }
 }
-var load = ({ origin, start, words }) => new Machine({ start, memory: words.map((w, i) => [origin + i, w]) });
-function disasm(path) {
-  for (const { address, words, text } of disassemble(readObject(path))) {
-    const left = address === null ? "" : `${hex4(address)}  ${words.map(hex4).join(" ")}`;
-    console.log(`${left.padEnd(17)}${text}`);
+async function start(main) {
+  try {
+    await main(process.argv.slice(2));
+  } catch (e) {
+    if (!(e instanceof CliError)) throw e;
+    console.error(e.message);
+    process.exitCode = 1;
   }
 }
+
+// src/cli/comet2.ts
+var USAGE = `使い方:
+  comet2 run 機械語.hex           機械語のファイルをメモリに置いて実行する
+  comet2 run 機械語.hex --dump    実行した後のメモリも 16 進で表示する
+  comet2 dump 機械語.hex          実行せず、メモリに置いた直後を 16 進で表示する
+機械語のファイルは casl2 で作る。`;
+var load = ({ origin, start: start2, words }) => new Machine({ start: start2, memory: words.map((w, i) => [origin + i, w]) });
 function dump(m) {
   const lines = dumpLines(visibleRows(m, []), 8).map(({ address, omittedTo }) => {
     if (omittedTo !== null) return "*";
@@ -1016,7 +620,7 @@ async function run(path, withDump) {
     return before === after ? [] : [`${hex4(origin + i)} 番地  ${hex4(before)} → ${hex4(after)}`];
   });
   const LIMIT = 16;
-  for (const line2 of changed.slice(0, LIMIT)) console.log(line2);
+  for (const line of changed.slice(0, LIMIT)) console.log(line);
   if (changed.length > LIMIT) console.log(`ほか ${changed.length - LIMIT} 箇所`);
   if (withDump) console.log(`
 ${dump(machine)}
@@ -1024,31 +628,14 @@ ${dump(machine)}
   if (machine.status.kind === "error") throw new CliError(`停止: ${machine.status.message}（${machine.steps} 命令）`);
   console.log(`終了（${machine.steps} 命令）`);
 }
-async function main(args) {
-  const [command, ...rest] = args;
+await start(async ([command, ...rest]) => {
+  if (command === void 0 || command === "help" || command === "--help" || command === "-h") return console.log(USAGE);
+  if (command === "asm" || command === "disasm") throw new CliError(`${command} は casl2 のコマンド。casl2 ${command} ${command === "asm" ? "ソース.cas" : "機械語.hex"} と打つ`);
   const withDump = command === "run" && rest.includes("--dump");
   const paths = withDump ? rest.filter((a) => a !== "--dump") : rest;
   const path = paths[0];
-  if (command === void 0 || command === "help" || command === "--help" || command === "-h") {
-    console.log(USAGE);
-  } else if (path === void 0 || paths.length > 1 || path.startsWith("--")) {
-    throw new CliError(USAGE);
-  } else if (command === "asm") {
-    asm(path);
-  } else if (command === "run") {
-    await run(path, withDump);
-  } else if (command === "disasm") {
-    disasm(path);
-  } else if (command === "dump") {
-    console.log(dump(load(readObject(path))));
-  } else {
-    throw new CliError(USAGE);
-  }
-}
-try {
-  await main(process.argv.slice(2));
-} catch (e) {
-  if (!(e instanceof CliError)) throw e;
-  console.error(e.message);
-  process.exitCode = 1;
-}
+  if (path === void 0 || paths.length > 1 || path.startsWith("--")) throw new CliError(USAGE);
+  if (command === "run") return run(path, withDump);
+  if (command === "dump") return console.log(dump(load(readObject(path))));
+  throw new CliError(USAGE);
+});

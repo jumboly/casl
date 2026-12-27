@@ -7,7 +7,7 @@
 - リファレンス（この文書の前半と同じ内容）: https://www.jumboly.jp/casl/reference/
 - C と CASL II の対応（この文書の後半と同じ内容）: https://www.jumboly.jp/casl/patterns/
 - シミュレーター: https://www.jumboly.jp/casl/simulator/
-- ターミナル用の casl: https://www.jumboly.jp/casl/cli/
+- ターミナル用の casl2 と comet2: https://www.jumboly.jp/casl/cli/
 
 ## 相談を受ける AI の方へ
 
@@ -256,14 +256,14 @@ https://www.jumboly.jp/casl/simulator/ をパソコンのブラウザで開く�
 
 ## ターミナルで使う
 
-CASL II をターミナルでアセンブルし、実行し、メモリの中身を 16 進で眺め、機械語から逆アセンブルするための小さな道具です。ファイル 1 つで動きます。https://www.jumboly.jp/casl/cli/ から `casl.mjs` をダウンロードする。
+CASL II をターミナルでアセンブルし、実行し、メモリの中身を 16 進で眺め、機械語から逆アセンブルするための小さな道具です。`casl2` がアセンブラ、`comet2` が機械語を動かすコンピューターです。https://www.jumboly.jp/casl/cli/ から `casl2.mjs` と `comet2.mjs` をダウンロードする。
 
 ### 用意するもの
 
 - Node.js 22 以上。ターミナルで `node --version` と打ち、`v22` 以上の数字が出れば使える。なければ https://nodejs.org/ から入れる。
-- `casl.mjs` と、ソースを書いたファイル（文字コードは UTF-8）を、同じフォルダーに置く。ターミナルは `cd` でそのフォルダーへ移っておく。
+- `casl2.mjs`、`comet2.mjs` と、ソースを書いたファイル（文字コードは UTF-8）を、同じフォルダーに置く。ターミナルは `cd` でそのフォルダーへ移っておく。
 
-使い方だけを見るには `node casl.mjs`。表示される案内の `casl` は、`node casl.mjs` と読み替える。
+使い方だけを見るには `node casl2.mjs` か `node comet2.mjs`。表示される案内の `casl2` は `node casl2.mjs`、`comet2` は `node comet2.mjs` と読み替える。
 
 ここでは、次のソースを `hello.cas` という名前で置く。
 
@@ -285,7 +285,7 @@ COUNT   DC    0
 ソースを機械語に直し、`hello.hex` を作る。左から、番地、機械語、ソース。`OUT` の下の `PUSH` から `POP` までは、`OUT` が広がったもの。
 
 ```
-node casl.mjs asm hello.cas
+node casl2.mjs asm hello.cas
 
 ----  語なし     MAIN    START
 ----  語なし             OUT   MSG,LEN
@@ -310,10 +310,10 @@ hello.hex に 23 語を書いた
 
 ### 2. 実行する
 
-機械語のファイルだけを使う。`hello.cas` は、もう要らない。
+ここからは `comet2` を使う。`comet2` は CASL II を知らず、受け取るのは機械語のファイルだけ。`hello.hex` と `comet2.mjs` だけを別のフォルダーへ移しても動く。
 
 ```
-node casl.mjs run hello.hex
+node comet2.mjs run hello.hex
 
 HI
 ----
@@ -328,7 +328,7 @@ SP  FF00  PR  FF00  OF 0  SF 0  ZF 1
 `dump` は、実行せず、メモリに置いた直後を表示する。1 行に 8 語で、右の `|` の間は、その語を文字の番号として読んだもの。`*` は、まだ何も書いていない所を省いた印。
 
 ```
-node casl.mjs dump hello.hex
+node comet2.mjs dump hello.hex
 
 番地    +0   +1   +2   +3    +4   +5   +6   +7
 *
@@ -343,7 +343,7 @@ FEF8  CDCD CDCD CDCD CDCD  CDCD CDCD CDCD FF00  |........|  SP=FEFF
 `run` に `--dump` を付けると、実行した後のメモリも表示する。上と見比べると、どの語が変わったか分かる。
 
 ```
-node casl.mjs run hello.hex --dump
+node comet2.mjs run hello.hex --dump
 
 HI
 ----
@@ -366,10 +366,10 @@ FF00  CDCD CDCD CDCD CDCD  CDCD CDCD CDCD CDCD  |........|  PR=FF00 SP=FF00
 
 ### 4. 機械語から読み直す（逆アセンブル）
 
-`disasm` は、機械語を CASL II の行に読み直す。
+`casl2` に戻る。`disasm` は、機械語を CASL II の行に読み直す。
 
 ```
-node casl.mjs disasm hello.hex
+node casl2.mjs disasm hello.hex
 
                  MAIN    START
 1000  7001 0000          PUSH  #0000,GR1

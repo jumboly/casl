@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ターミナルで使う casl</title>
-<meta name="description" content="CASL II をターミナルでアセンブルし、実行し、メモリの中身を 16 進で眺め、機械語から逆アセンブルするための小さな道具です。ファイル 1 つで動きます。">
+<title>ターミナルで使う casl2 と comet2</title>
+<meta name="description" content="CASL II をターミナルでアセンブルし、実行し、メモリの中身を 16 進で眺め、機械語から逆アセンブルするための小さな道具です。casl2 がアセンブラ、comet2 が機械語を動かすコンピューターです。">
 <style>
 :root { color-scheme: light; }
 body { margin: 0; background: #fbfaf5; color: #2b2a27; font: 16px/1.85 "Hiragino Sans", "Yu Gothic Medium", "Yu Gothic", Meiryo, system-ui, sans-serif; line-break: strict; }
@@ -33,13 +33,13 @@ h3 { font-size: 1.05em; margin: 1.8em 0 .4em; }
 </head>
 <body><main>
 <nav><a href="../">入口</a><a href="../reference/">リファレンス</a><a href="../patterns/">C と CASL II の対応</a><a href="../cli/">ターミナルで使う</a></nav>
-<h1>ターミナルで使う casl</h1>
-<p>CASL II をターミナルでアセンブルし、実行し、メモリの中身を 16 進で眺め、機械語から逆アセンブルするための小さな道具です。ファイル 1 つで動きます。</p>
+<h1>ターミナルで使う casl2 と comet2</h1>
+<p>CASL II をターミナルでアセンブルし、実行し、メモリの中身を 16 進で眺め、機械語から逆アセンブルするための小さな道具です。<code>casl2</code> がアセンブラ、<code>comet2</code> が機械語を動かすコンピューターです。</p>
 <p>AI に読ませるときは、全部を 1 枚にまとめた <a href="../llms.txt">llms.txt</a> も使えます。</p>
-<p><a href="casl.mjs" download>casl.mjs をダウンロード</a></p>
+<p><a href="casl2.mjs" download>casl2.mjs をダウンロード</a>（アセンブラ）<br><a href="comet2.mjs" download>comet2.mjs をダウンロード</a>（機械語を動かす）</p>
 <h3>用意するもの</h3>
-<ul><li>Node.js 22 以上。ターミナルで <code>node --version</code> と打ち、<code>v22</code> 以上の数字が出れば使える。なければ <a href="https://nodejs.org/">https://nodejs.org/</a> から入れる。</li><li><code>casl.mjs</code> と、ソースを書いたファイル（文字コードは UTF-8）を、同じフォルダーに置く。ターミナルは <code>cd</code> でそのフォルダーへ移っておく。</li></ul>
-<p>使い方だけを見るには <code>node casl.mjs</code>。表示される案内の <code>casl</code> は、<code>node casl.mjs</code> と読み替える。</p>
+<ul><li>Node.js 22 以上。ターミナルで <code>node --version</code> と打ち、<code>v22</code> 以上の数字が出れば使える。なければ <a href="https://nodejs.org/">https://nodejs.org/</a> から入れる。</li><li><code>casl2.mjs</code>、<code>comet2.mjs</code> と、ソースを書いたファイル（文字コードは UTF-8）を、同じフォルダーに置く。ターミナルは <code>cd</code> でそのフォルダーへ移っておく。</li></ul>
+<p>使い方だけを見るには <code>node casl2.mjs</code> か <code>node comet2.mjs</code>。表示される案内の <code>casl2</code> は <code>node casl2.mjs</code>、<code>comet2</code> は <code>node comet2.mjs</code> と読み替える。</p>
 <p>ここでは、次のソースを <code>hello.cas</code> という名前で置く。</p>
 <pre>MAIN    START
         OUT   MSG,LEN
@@ -53,7 +53,7 @@ COUNT   DC    0
         END</pre>
 <h3>1. アセンブルする</h3>
 <p>ソースを機械語に直し、<code>hello.hex</code> を作る。左から、番地、機械語、ソース。<code>OUT</code> の下の <code>PUSH</code> から <code>POP</code> までは、<code>OUT</code> が広がったもの。</p>
-<pre>node casl.mjs asm hello.cas
+<pre>node casl2.mjs asm hello.cas
 
 ----  語なし     MAIN    START
 ----  語なし             OUT   MSG,LEN
@@ -75,8 +75,8 @@ COUNT   DC    0
 
 hello.hex に 23 語を書いた</pre>
 <h3>2. 実行する</h3>
-<p>機械語のファイルだけを使う。<code>hello.cas</code> は、もう要らない。</p>
-<pre>node casl.mjs run hello.hex
+<p>ここからは <code>comet2</code> を使う。<code>comet2</code> は CASL II を知らず、受け取るのは機械語のファイルだけ。<code>hello.hex</code> と <code>comet2.mjs</code> だけを別のフォルダーへ移しても動く。</p>
+<pre>node comet2.mjs run hello.hex
 
 HI
 ----
@@ -86,7 +86,7 @@ SP  FF00  PR  FF00  OF 0  SF 0  ZF 1
 終了（11 命令）</pre>
 <h3>3. メモリを 16 進で見る</h3>
 <p><code>dump</code> は、実行せず、メモリに置いた直後を表示する。1 行に 8 語で、右の <code>|</code> の間は、その語を文字の番号として読んだもの。<code>*</code> は、まだ何も書いていない所を省いた印。</p>
-<pre>node casl.mjs dump hello.hex
+<pre>node comet2.mjs dump hello.hex
 
 番地    +0   +1   +2   +3    +4   +5   +6   +7
 *
@@ -97,7 +97,7 @@ SP  FF00  PR  FF00  OF 0  SF 0  ZF 1
 FEF8  CDCD CDCD CDCD CDCD  CDCD CDCD CDCD FF00  |........|  SP=FEFF
 *</pre>
 <p><code>run</code> に <code>--dump</code> を付けると、実行した後のメモリも表示する。上と見比べると、どの語が変わったか分かる。</p>
-<pre>node casl.mjs run hello.hex --dump
+<pre>node comet2.mjs run hello.hex --dump
 
 HI
 ----
@@ -117,8 +117,8 @@ FF00  CDCD CDCD CDCD CDCD  CDCD CDCD CDCD CDCD  |........|  PR=FF00 SP=FF00
 
 終了（11 命令）</pre>
 <h3>4. 機械語から読み直す（逆アセンブル）</h3>
-<p><code>disasm</code> は、機械語を CASL II の行に読み直す。</p>
-<pre>node casl.mjs disasm hello.hex
+<p><code>casl2</code> に戻る。<code>disasm</code> は、機械語を CASL II の行に読み直す。</p>
+<pre>node casl2.mjs disasm hello.hex
 
                  MAIN    START
 1000  7001 0000          PUSH  #0000,GR1
