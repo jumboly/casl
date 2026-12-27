@@ -84,15 +84,21 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 #errors { border-top: 1px solid var(--line); padding: 6px 12px; max-height: 40%; overflow: auto; flex-shrink: 0; }
 #errors:empty { display: none; }
 
-#listing { flex: 1; min-height: 0; overflow: auto; position: relative; }
-#listing .row { display: flex; width: max-content; min-width: 100%; white-space: pre; }
+#listing { flex: 1; min-height: 0; overflow: auto; position: relative; display: flex; flex-direction: column; }
+#listing[hidden] { display: none; }
+#listing .row { flex: none; display: flex; width: max-content; min-width: 100%; white-space: pre; }
 #listing .row > span { flex: none; }
+/* 縦の線を、最後の行の下まで伸ばす。 */
+#listing .rest { flex: 1 0 0; display: flex; }
+#listing .rest > span { flex: none; }
 .number, #line-numbers { width: 6ch; }
 .address-column { width: 7ch; padding-left: 2ch; }
 .words { width: 11ch; padding-left: 1ch; margin-right: 1ch; }
 .words.wide { width: auto; padding-right: 2ch; }
 /* 語の数が行ごとに違う .hex では、語の右の線が揃わないので引かない。 */
-.address-column, #code:not(.hex) .words { border-right: var(--rule); }
+.address-column { border-right: var(--rule); }
+/* ここから右が利用者の書いたもの、左がアセンブラの作ったもの。大きな境なので、表の中の罫線より濃くする。 */
+#code:not(.hex) .words { border-right: 1px solid var(--line); }
 #listing .number { text-align: right; color: var(--dim); }
 #listing .address-column { color: var(--dim); }
 /* 青い背景では灰色が沈むので、背景から少し離す。 */
@@ -2244,6 +2250,7 @@ footer { border-top: 1px solid var(--line); }
         return rowHtml2(holds(l.address, l.words.length), String(l.line), l.words.length ? l.address : null, words, partHtml({ text: l.comment, kind: "comment" }), " wide");
       }).join("");
     }
+    pane.insertAdjacentHTML("beforeend", '<div class="rest" aria-hidden="true"><span class="number"></span><span class="address-column"></span><span class="words"></span></div>');
     const focus = pane.querySelector(".next");
     if (focus && (focus.offsetTop < pane.scrollTop || focus.offsetTop + focus.offsetHeight > pane.scrollTop + pane.clientHeight)) {
       pane.scrollTop = focus.offsetTop - pane.clientHeight / 2;
