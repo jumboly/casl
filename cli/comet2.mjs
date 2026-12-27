@@ -98,6 +98,26 @@ function toSigned(value) {
   return value & 32768 ? value - 65536 : value;
 }
 
+// src/core/disassemble.ts
+function decode(word, next) {
+  const def2 = findByOp(word >> 8);
+  const r = word >> 4 & 15;
+  const x = word & 15;
+  if (!def2 || r > 7 || x > 7) return null;
+  const { name, form, length } = def2;
+  const usesR = form === "r" || form === "r1,r2" || form === "r,adr,x";
+  const usesX = form !== "none" && form !== "r";
+  if (!usesR && r !== 0 || !usesX && x !== 0) return null;
+  const operands = usesR ? [`GR${r}`] : [];
+  if (form === "r1,r2") operands.push(`GR${x}`);
+  if (length === 2) {
+    if (next === void 0) return null;
+    operands.push(`#${hex4(next)}`);
+    if (x !== 0) operands.push(`GR${x}`);
+  }
+  return { name, operand: operands.join(","), length };
+}
+
 // src/core/machine.ts
 var EOF = /* @__PURE__ */ Symbol("eof");
 function arithmetic(value) {
@@ -131,6 +151,7 @@ function shift(name, start2, count) {
   }
   return { value: v, of: out.at(-1) ?? 0, out };
 }
+var UNDO_LIMIT = 1e4;
 var Machine = class {
   gr = new Uint16Array(8);
   mem = new Uint16Array(65536).fill(UNWRITTEN);
@@ -147,6 +168,7 @@ var Machine = class {
   output = [];
   input = [];
   pending = { a: 0, b: 0 };
+  history = [];
   constructor(init) {
     for (const [address, value] of init.memory ?? []) this.store(address, value);
     for (const [n, value] of Object.entries(init.gr ?? {})) this.gr[Number(n)] = value;
@@ -159,6 +181,7 @@ var Machine = class {
     this.pr = init.start;
   }
   store(address, value) {
+    if (!this.written[address]) this.history.at(-1)?.fresh.push(address);
     this.mem[address] = value;
     this.written[address] = 1;
   }
@@ -199,9 +222,27 @@ var Machine = class {
     while (this.steps === before) if (!this.advance()) return false;
     return true;
   }
-  /** 終了・入力待ち・上限のいずれかまで実行する。上限に達したら false。 */
-  run(maxSteps) {
-    for (let i = 0; i < maxSteps; i++) if (!this.step()) return true;
+  get canUndo() {
+    return this.history.length > 0;
+  }
+  /** 実行中の命令、なければ直前の命令を、なかったことにする。読んだ入力は戻すので、進め直すと同じことが起きる。 */
+  undo() {
+    const last = this.history.pop();
+    if (!last) return false;
+    const { record, fresh, line } = last;
+    for (const { place, before } of record.changes.toReversed()) this.assign(place, before);
+    for (const address of fresh) this.written[address] = 0;
+    if (line !== void 0) this.input.unshift(line);
+    this.output.length = last.outputs;
+    this.pr = record.address;
+    this.steps = last.steps;
+    this.status = { kind: "ready" };
+    this.record = this.history.at(-1)?.record ?? null;
+    return true;
+  }
+  /** 終了・入力待ち・上限のいずれかまで実行する。上限に達したら false。until 番地の命令の手前でも止まる。 */
+  run(maxSteps, until = null) {
+    for (let i = 0; i < maxSteps; i++) if (!this.step() || this.pr === until) return true;
     return this.status.kind !== "ready";
   }
   fail(message) {
@@ -229,6 +270,8 @@ var Machine = class {
       notes: []
     };
     this.record = record;
+    this.history.push({ record, steps: this.steps, outputs: this.output.length, fresh: [] });
+    if (this.history.length >= UNDO_LIMIT * 2) this.history = this.history.slice(-UNDO_LIMIT);
     if (def2 === null) {
       return this.fail(`${hex4(address)} 番地の語 ${hex4(word)} は、対応する命令がない（OP=${hex4(word).slice(0, 2)}）`);
     }
@@ -280,8 +323,7 @@ var Machine = class {
         return this.mem[place.address];
     }
   }
-  write(record, place, value, by = "cpu") {
-    const before = this.current(place);
+  assign(place, value) {
     switch (place.kind) {
       case "gr":
         this.gr[place.n] = value;
@@ -297,8 +339,12 @@ var Machine = class {
         break;
       default:
         this.store(place.address, value);
-        record.writes.push({ address: place.address, value, by });
     }
+  }
+  write(record, place, value, by = "cpu") {
+    const before = this.current(place);
+    this.assign(place, value);
+    if (place.kind === "mem" || place.kind === "adr-field") record.writes.push({ address: place.address, value, by });
     record.changes.push({ place, before, after: value, by });
   }
   setFlags(record, of, sf, zf) {
@@ -454,6 +500,7 @@ var Machine = class {
         this.status = { kind: "waiting-input" };
         return false;
       }
+      this.history.at(-1).line = line;
       if (line === EOF) {
         this.write(record, { kind: "mem", address: lengthAt }, 65535, "os");
       } else {
@@ -567,6 +614,8 @@ async function start(main) {
 var USAGE = `使い方:
   comet2 run 機械語.hex           機械語のファイルをメモリに置いて実行する
   comet2 run 機械語.hex --dump    実行した後のメモリも 16 進で表示する
+  comet2 run 機械語.hex --trace   1 命令ごとに、実行した命令と変わった値を表示する
+  comet2 run 機械語.hex --max 50  50 命令で打ち切る（--trace だけなら 1000 命令）
   comet2 dump 機械語.hex          実行せず、メモリに置いた直後を 16 進で表示する
 機械語のファイルは casl2 で作る。`;
 var load = ({ origin, start: start2, words }) => new Machine({ start: start2, memory: words.map((w, i) => [origin + i, w]) });
@@ -582,18 +631,36 @@ function dump(m) {
   const head = [0, 4].map((from) => [0, 1, 2, 3].map((i) => `+${from + i}`.padStart(4)).join(" ")).join("  ");
   return [`番地  ${head}`, ...lines].join("\n");
 }
-async function run(path, withDump) {
+var flagsText = (fr) => `OF=${fr >> 2} SF=${fr >> 1 & 1} ZF=${fr & 1}`;
+function traceLine(steps, r) {
+  const MAX_CHANGES = 6;
+  const words = r.fetched.map((f) => f.value);
+  const read2 = decode(words[0], words[1]);
+  const text = `${(read2?.name ?? r.def.name).padEnd(5)} ${read2?.operand ?? ""}`;
+  const changes = r.changes.flatMap(({ place, before, after }) => {
+    if (place.kind === "fr") return before === after && r.changes.length > 1 ? [] : [flagsText(after)];
+    const name = place.kind === "gr" ? `GR${place.n}` : "address" in place ? `${hex4(place.address)} 番地` : place.kind.toUpperCase();
+    return [`${name} ${hex4(before)} → ${hex4(after)}`];
+  });
+  if (r.branch && !r.branch.taken) changes.push("飛ばずに次へ");
+  const rest = changes.length - MAX_CHANGES;
+  const shown = rest > 0 ? [...changes.slice(0, MAX_CHANGES), `ほか ${rest} 箇所`] : changes;
+  return `${String(steps).padStart(4)}  ${hex4(r.address)}  ${words.map(hex4).join(" ").padEnd(9)}  ${text.padEnd(22)}  ${shown.join("、")}`.trimEnd();
+}
+async function run(path, options) {
   const object = readObject(path);
   const { origin, words } = object;
   const machine = load(object);
   const reader = createInterface({ input: process.stdin, terminal: false });
   const lines = reader[Symbol.asyncIterator]();
   let shown = 0;
+  if (options.trace) console.log("命令  番地  機械語     読み直した命令          変わった値");
   try {
     for (; ; ) {
-      machine.run(1e4);
-      for (; shown < machine.output.length; shown++) console.log(machine.output[shown].text);
-      if (machine.finished) break;
+      if (!options.trace) machine.run(Math.min(1e4, options.max - machine.steps));
+      else if (machine.step()) console.log(traceLine(machine.steps, machine.record));
+      for (; shown < machine.output.length; shown++) console.log(`${options.trace ? "出力> " : ""}${machine.output[shown].text}`);
+      if (machine.finished || machine.steps >= options.max) break;
       if (machine.status.kind !== "waiting-input") continue;
       if (process.stdin.isTTY) process.stdout.write("> ");
       const next = await lines.next();
@@ -603,7 +670,10 @@ async function run(path, withDump) {
         continue;
       }
       const invalid = machine.provideInput(next.value);
-      if (invalid === null) continue;
+      if (invalid === null) {
+        if (options.trace && !process.stdin.isTTY) console.log(`入力> ${next.value}`);
+        continue;
+      }
       const message = `「${invalid}」は文字の符号表にないので入力できない`;
       if (!process.stdin.isTTY) throw new CliError(message);
       console.log(message);
@@ -622,20 +692,39 @@ async function run(path, withDump) {
   const LIMIT = 16;
   for (const line of changed.slice(0, LIMIT)) console.log(line);
   if (changed.length > LIMIT) console.log(`ほか ${changed.length - LIMIT} 箇所`);
-  if (withDump) console.log(`
+  if (options.dump) console.log(`
 ${dump(machine)}
 `);
   if (machine.status.kind === "error") throw new CliError(`停止: ${machine.status.message}（${machine.steps} 命令）`);
+  if (!machine.finished) throw new CliError(`${machine.steps} 命令で打ち切った。プログラムはまだ終わっていない（--max で数を変えられる）`);
   console.log(`終了（${machine.steps} 命令）`);
 }
 await start(async ([command, ...rest]) => {
   if (command === void 0 || command === "help" || command === "--help" || command === "-h") return console.log(USAGE);
   if (command === "asm" || command === "disasm") throw new CliError(`${command} は casl2 のコマンド。casl2 ${command} ${command === "asm" ? "ソース.cas" : "機械語.hex"} と打つ`);
-  const withDump = command === "run" && rest.includes("--dump");
-  const paths = withDump ? rest.filter((a) => a !== "--dump") : rest;
-  const path = paths[0];
-  if (path === void 0 || paths.length > 1 || path.startsWith("--")) throw new CliError(USAGE);
-  if (command === "run") return run(path, withDump);
+  const known = new Set(command === "run" ? ["--dump", "--trace", "--max"] : []);
+  const paths = [];
+  const given = /* @__PURE__ */ new Set();
+  let max = null;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (!arg.startsWith("--")) {
+      paths.push(arg);
+      continue;
+    }
+    if (!known.has(arg)) throw new CliError(USAGE);
+    given.add(arg);
+    if (arg !== "--max") continue;
+    const value = rest[++i] ?? "";
+    if (!/^[1-9]\d{0,14}$/.test(value)) throw new CliError("--max の後ろには、命令の数を 1 以上の整数で書く。例: --max 50");
+    max = Number(value);
+  }
+  const [path] = paths;
+  if (path === void 0 || paths.length > 1) throw new CliError(USAGE);
+  if (command === "run") {
+    const trace = given.has("--trace");
+    return run(path, { dump: given.has("--dump"), trace, max: max ?? (trace ? 1e3 : Infinity) });
+  }
   if (command === "dump") return console.log(dump(load(readObject(path))));
   throw new CliError(USAGE);
 });

@@ -105,6 +105,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 /* 青い背景では灰色が沈むので、背景から少し離す。 */
 #listing .next { background: var(--next); --dim: light-dark(#505050, #b2b2b2); --comment: light-dark(#555555, #aaaaaa); --pseudo: light-dark(#4a4a4a, #c4c4c4); }
 [data-ref] { cursor: help; }
+#listing.runnable [data-until] { cursor: pointer; }
+#listing.runnable [data-until]:hover { color: var(--text); text-decoration: underline; }
 
 #stages { flex: none; height: calc(var(--row) * 5 + 9px); padding: 4px 12px; overflow: auto; border-top: 1px solid var(--line); }
 #stages div { padding-left: 10ch; }
@@ -190,6 +192,7 @@ footer { border-top: 1px solid var(--line); }
 <header>
   <h1>COMET II</h1>
   <button id="assemble"><span></span><kbd></kbd></button>
+  <button id="back"><span>戻る</span><kbd>B</kbd></button>
   <button id="step"><span>1命令</span><kbd>N</kbd></button>
   <button id="stage"><span>1段階</span><kbd>S</kbd></button>
   <button id="run"><span>実行</span><kbd>R</kbd></button>
@@ -717,6 +720,7 @@ footer { border-top: 1px solid var(--line); }
     }
     return { value: v, of: out.at(-1) ?? 0, out };
   }
+  var UNDO_LIMIT = 1e4;
   var Machine = class {
     gr = new Uint16Array(8);
     mem = new Uint16Array(65536).fill(UNWRITTEN);
@@ -733,6 +737,7 @@ footer { border-top: 1px solid var(--line); }
     output = [];
     input = [];
     pending = { a: 0, b: 0 };
+    history = [];
     constructor(init2) {
       for (const [address, value] of init2.memory ?? []) this.store(address, value);
       for (const [n, value] of Object.entries(init2.gr ?? {})) this.gr[Number(n)] = value;
@@ -745,6 +750,7 @@ footer { border-top: 1px solid var(--line); }
       this.pr = init2.start;
     }
     store(address, value) {
+      if (!this.written[address]) this.history.at(-1)?.fresh.push(address);
       this.mem[address] = value;
       this.written[address] = 1;
     }
@@ -785,9 +791,27 @@ footer { border-top: 1px solid var(--line); }
       while (this.steps === before2) if (!this.advance()) return false;
       return true;
     }
-    /** 終了・入力待ち・上限のいずれかまで実行する。上限に達したら false。 */
-    run(maxSteps) {
-      for (let i = 0; i < maxSteps; i++) if (!this.step()) return true;
+    get canUndo() {
+      return this.history.length > 0;
+    }
+    /** 実行中の命令、なければ直前の命令を、なかったことにする。読んだ入力は戻すので、進め直すと同じことが起きる。 */
+    undo() {
+      const last = this.history.pop();
+      if (!last) return false;
+      const { record, fresh, line } = last;
+      for (const { place, before: before2 } of record.changes.toReversed()) this.assign(place, before2);
+      for (const address of fresh) this.written[address] = 0;
+      if (line !== void 0) this.input.unshift(line);
+      this.output.length = last.outputs;
+      this.pr = record.address;
+      this.steps = last.steps;
+      this.status = { kind: "ready" };
+      this.record = this.history.at(-1)?.record ?? null;
+      return true;
+    }
+    /** 終了・入力待ち・上限のいずれかまで実行する。上限に達したら false。until 番地の命令の手前でも止まる。 */
+    run(maxSteps, until2 = null) {
+      for (let i = 0; i < maxSteps; i++) if (!this.step() || this.pr === until2) return true;
       return this.status.kind !== "ready";
     }
     fail(message) {
@@ -815,6 +839,8 @@ footer { border-top: 1px solid var(--line); }
         notes: []
       };
       this.record = record;
+      this.history.push({ record, steps: this.steps, outputs: this.output.length, fresh: [] });
+      if (this.history.length >= UNDO_LIMIT * 2) this.history = this.history.slice(-UNDO_LIMIT);
       if (def2 === null) {
         return this.fail(`${hex4(address)} 番地の語 ${hex4(word)} は、対応する命令がない（OP=${hex4(word).slice(0, 2)}）`);
       }
@@ -866,8 +892,7 @@ footer { border-top: 1px solid var(--line); }
           return this.mem[place.address];
       }
     }
-    write(record, place, value, by = "cpu") {
-      const before2 = this.current(place);
+    assign(place, value) {
       switch (place.kind) {
         case "gr":
           this.gr[place.n] = value;
@@ -883,8 +908,12 @@ footer { border-top: 1px solid var(--line); }
           break;
         default:
           this.store(place.address, value);
-          record.writes.push({ address: place.address, value, by });
       }
+    }
+    write(record, place, value, by = "cpu") {
+      const before2 = this.current(place);
+      this.assign(place, value);
+      if (place.kind === "mem" || place.kind === "adr-field") record.writes.push({ address: place.address, value, by });
       record.changes.push({ place, before: before2, after: value, by });
     }
     setFlags(record, of, sf, zf) {
@@ -1040,6 +1069,7 @@ footer { border-top: 1px solid var(--line); }
           this.status = { kind: "waiting-input" };
           return false;
         }
+        this.history.at(-1).line = line;
         if (line === EOF) {
           this.write(record, { kind: "mem", address: lengthAt }, 65535, "os");
         } else {
@@ -2286,6 +2316,7 @@ footer { border-top: 1px solid var(--line); }
   var machine = null;
   var running = false;
   var waitingFor = null;
+  var until = null;
   var inputLog = [];
   var before = null;
   var REGISTERS2 = ["PR", "SP", ...Array.from({ length: 8 }, (_, n) => `GR${n}`), "FR"];
@@ -2304,34 +2335,40 @@ footer { border-top: 1px solid var(--line); }
     });
     $("registers").innerHTML = `<thead><tr><th></th><th>2進</th><th>16進</th><th>10進 符号なし</th><th>10進 符号付き</th></tr></thead><tbody>${rows2.join("")}</tbody>`;
   }
-  function rowHtml2(next, line, address, words, text, wide = "") {
-    return `<div class="row${next ? " next" : ""}"><span class="number">${next ? "&gt;" : ""}${line.padStart(4)}</span><span class="address-column">${address === null ? "" : hex4(address)}</span><span class="words${wide}">${words}</span><span class="text">${text}</span></div>`;
+  function rowHtml2(next, line, address, words, text, wide = "", target = null) {
+    const mark = target === null ? "" : ` data-until="${target}" title="ここまで実行（${hex4(target)} 番地の手前で止まる）"`;
+    return `<div class="row${next ? " next" : ""}"><span class="number"${mark}>${next ? "&gt;" : ""}${line.padStart(4)}</span><span class="address-column"${mark}>${address === null ? "" : hex4(address)}</span><span class="words${wide}">${words}</span><span class="text">${text}</span></div>`;
   }
   var withReference = (parts, index) => parts.map((p) => p.kind === "machine" || p.kind === "macro" || p.kind === "pseudo" ? `<span class="k-${p.kind}" data-ref="${p.text}" data-key="row${index}">${p.text}</span>` : partHtml(p)).join("");
-  function listingRow(l, index, next) {
+  function listingRow(l, index, next, target) {
     const derived = l.kind === "expansion" || l.kind === "literal";
     const all = l.words.map((_, i) => wordParts(l, i).map(partHtml).join(""));
     const words = [];
     for (let i = 0; i < all.length; i += 2) words.push(all.slice(i, i + 2).join(" "));
     if (l.reserved > 0) words.push(l.reserved === 1 ? "----" : `---- x${l.reserved}`);
     const text = withReference(tokenize(derived ? ` ${l.text}` : l.text), index);
-    return rowHtml2(next, derived ? "" : String(l.line), words.length ? l.address : null, words.join("\n"), derived ? `<span class="dim">+</span>${text}` : text);
+    return rowHtml2(next, derived ? "" : String(l.line), words.length ? l.address : null, words.join("\n"), derived ? `<span class="dim">+</span>${text}` : text, "", target);
   }
   function renderListing(m) {
     $("listing").hidden = editing;
     $("editor").hidden = !editing;
     $("code").classList.toggle("hex", isWords(source.value));
-    $("code-head").innerHTML = `<span class="number">    行</span><span class="address-column">番地</span><span class="words">語</span><span>${isWords(source.value) ? "" : "ソース"}</span>${editing && !isWords(source.value) ? `<span class="key">候補<kbd>${COMPLETE_KEY}</kbd></span><span class="key">整形<kbd>${TIDY_KEY}</kbd></span>` : ""}`;
+    $("code-head").innerHTML = `<span class="number">    行</span><span class="address-column">番地</span><span class="words">語</span><span>${isWords(source.value) ? "" : "ソース"}</span>${editing && !isWords(source.value) ? `<span class="key">候補<kbd>${COMPLETE_KEY}</kbd></span><span class="key">整形<kbd>${TIDY_KEY}</kbd></span>` : ""}${editing ? "" : `<span class="key">${program ? "番地" : "語"}をクリック: ここまで実行</span>`}`;
     if (editing || !m) return;
     const at = m.finished ? -1 : m.midInstruction ? m.record.address : m.pr;
     const holds = (address, length) => address !== null && at >= address && at < address + length;
     const pane = $("listing");
+    pane.classList.toggle("runnable", !m.finished && !running);
     const written = source.value.replace(/\n$/, "").split("\n").length;
     if (program) {
-      pane.innerHTML = program.listing.filter((l) => l.line <= written).map((l, i) => listingRow(l, i, holds(l.address, l.words.length + l.reserved))).join("");
+      const rows2 = program.listing.filter((l) => l.line <= written);
+      pane.innerHTML = rows2.map((l, i) => {
+        const first = l.words.length === 0 && rows2[i + 1]?.kind === "expansion" && l.kind !== "expansion" ? rows2[i + 1] : l;
+        return listingRow(l, i, holds(l.address, l.words.length + l.reserved), first.words.length ? first.address : null);
+      }).join("");
     } else {
       pane.innerHTML = wordsListing(source.value, parseObject(source.value).origin).slice(0, written).map((l) => {
-        const words = l.words.map((w, i) => `<span${l.address + i === at ? ' class="at-pr"' : ""}>${hex4(w)}</span>`).join(" ");
+        const words = l.words.map((w, i) => `<span${l.address + i === at ? ' class="at-pr"' : ""} data-until="${l.address + i}" title="ここまで実行（${hex4(l.address + i)} 番地の手前で止まる）">${hex4(w)}</span>`).join(" ");
         return rowHtml2(holds(l.address, l.words.length), String(l.line), l.words.length ? l.address : null, words, partHtml({ text: l.comment, kind: "comment" }), " wide");
       }).join("");
     }
@@ -2357,6 +2394,7 @@ footer { border-top: 1px solid var(--line); }
     if (running) return "実行中";
     switch (m.status.kind) {
       case "ready":
+        if (until !== null && m.pr === until && !m.midInstruction) return `${hex4(until)} 番地の手前で止めた（${m.steps} 命令）`;
         return m.midInstruction ? `${m.steps + 1} 命令目の途中` : m.record ? `${m.steps} 命令を実行した` : "実行できる";
       case "halted":
         return `終了: RET で OS に戻った（${m.steps} 命令）`;
@@ -2379,6 +2417,7 @@ footer { border-top: 1px solid var(--line); }
   }
   function renderButtons(m) {
     const stuck = !m || editing || m.status.kind !== "ready";
+    $("back").disabled = !m || editing || running || !m.canUndo;
     $("step").disabled = stuck || running;
     $("stage").disabled = stuck || running;
     $("run").disabled = stuck;
@@ -2425,6 +2464,7 @@ footer { border-top: 1px solid var(--line); }
   function boot(next) {
     running = false;
     waitingFor = null;
+    until = null;
     before = null;
     init = next;
     machine = next && new Machine(next);
@@ -2471,8 +2511,19 @@ footer { border-top: 1px solid var(--line); }
     renderLineNumbers();
     source.focus();
   }
+  function back() {
+    if (!machine || running || !machine.undo()) return;
+    until = null;
+    before = null;
+    if (machine.undo()) {
+      before = snapshot(machine);
+      machine.step();
+    }
+    settle("step");
+  }
   function step(by = "step") {
     if (!machine) return;
+    until = null;
     if (waitingFor === null) before = snapshot(machine);
     if (by === "stage") machine.advance();
     else machine.step();
@@ -2484,25 +2535,27 @@ footer { border-top: 1px solid var(--line); }
     if (waitingFor) $("input").focus();
     else $("input").blur();
   }
-  function run() {
+  function run(target = null) {
     if (running) {
       running = false;
       render();
       return;
     }
-    const target = machine;
-    if (!target) return;
-    if (waitingFor === null) before = snapshot(target);
+    const m = machine;
+    if (!m) return;
+    until = target;
+    if (waitingFor === null) before = snapshot(m);
     running = true;
     const chunk = () => {
-      if (!running || machine !== target) return;
-      const until = performance.now() + 12;
-      while (running && performance.now() < until) if (target.run(500)) running = false;
+      if (!running || machine !== m) return;
+      const deadline = performance.now() + 12;
+      while (running && performance.now() < deadline) if (m.run(500, target)) running = false;
       if (running) setTimeout(chunk);
       else settle("run");
     };
-    renderButtons(target);
-    $("status").textContent = statusText(target);
+    renderButtons(m);
+    $("listing").classList.remove("runnable");
+    $("status").textContent = statusText(m);
     chunk();
   }
   function send(text) {
@@ -2519,7 +2572,7 @@ footer { border-top: 1px solid var(--line); }
     }
     inputLog.push({ before: outputs, text: text ?? "（EOF）" });
     $("input").value = "";
-    if (waitingFor === "run") run();
+    if (waitingFor === "run") run(until);
     else if (waitingFor) step(waitingFor);
     else renderConsole(machine);
   }
@@ -2597,10 +2650,10 @@ footer { border-top: 1px solid var(--line); }
     const start = source.value.lastIndexOf("\n", at - 1) + 1;
     const line = source.value.slice(start).split("\n", 1)[0];
     if (e.shiftKey) {
-      const back = tabBack(line, at - start);
-      if (back === null) return;
+      const back2 = tabBack(line, at - start);
+      if (back2 === null) return;
       e.preventDefault();
-      source.setSelectionRange(start + back, start + back);
+      source.setSelectionRange(start + back2, start + back2);
       return;
     }
     e.preventDefault();
@@ -2612,9 +2665,15 @@ footer { border-top: 1px solid var(--line); }
     renderColors();
   });
   $("assemble").onclick = () => editing ? load() : edit();
+  $("back").onclick = back;
   $("step").onclick = () => step();
   $("stage").onclick = () => step("stage");
-  $("run").onclick = run;
+  $("run").onclick = () => run();
+  $("listing").onclick = (e) => {
+    const target = e.target.closest("[data-until]")?.dataset.until;
+    if (target === void 0 || !machine || machine.finished || running || !getSelection().isCollapsed) return;
+    run(Number(target));
+  };
   $("reset").onclick = () => boot(init);
   $("to-dc").onclick = () => {
     if (!program) return;
@@ -2655,7 +2714,7 @@ footer { border-top: 1px solid var(--line); }
     }
     theme.blur();
   };
-  var KEYS = { n: "step", s: "stage", r: "run", 0: "reset", d: "to-dc", e: "assemble" };
+  var KEYS = { b: "back", n: "step", s: "stage", r: "run", 0: "reset", d: "to-dc", e: "assemble" };
   window.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229 || reference.open) return;
     if (e.key === "Escape") {
@@ -2671,7 +2730,7 @@ footer { border-top: 1px solid var(--line); }
     }
     if (!id) return;
     e.preventDefault();
-    if (e.repeat && id !== "step" && id !== "stage") return;
+    if (e.repeat && id !== "back" && id !== "step" && id !== "stage") return;
     const button = $(id);
     if (!button.disabled) button.click();
   });
