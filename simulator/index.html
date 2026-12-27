@@ -64,7 +64,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 #code-head { padding-top: 6px; }
 #code-head { display: flex; }
 #code-head span { flex: none; }
-#code-head .key { margin-left: auto; padding-right: 12px; }
+#code-head .key { padding-right: 12px; }
+#code-head :not(.key) + .key { margin-left: auto; }
 
 /* アセンブルの前後でソースの文字が動かないよう、書く欄の左を番地と語の列の幅だけ空ける。 */
 #editor { flex: 1; min-height: 0; display: flex; }
@@ -2188,6 +2189,63 @@ footer { border-top: 1px solid var(--line); }
     return `<header><h2>リファレンス</h2><button id="close-reference">閉じる<kbd>Esc</kbd></button></header><h3>書き方の記号</h3><table>${symbols}</table>` + [...groups].map(([name, entries]) => `<h3>${name}</h3><table>${entries.map(rows).join("")}</table>`).join("");
   }
 
+  // src/ui/tidy.ts
+  var isCode = (text) => {
+    const kind = ENTRIES.get(text.toUpperCase())?.kind;
+    return kind !== void 0 && kind !== "register";
+  };
+  var upperOutsideQuotes = (text) => text.replace(/'[^']*(?:'|$)|[^']+/g, (s) => s.startsWith("'") ? s : s.toUpperCase());
+  function joinOperands(text) {
+    let quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === "'") quoted = !quoted;
+      if (quoted || !/[ \t]/.test(text[i])) continue;
+      const rest = text.slice(i).replace(/^[ \t]+/, "");
+      if (text[i - 1] !== "," || rest === "" || rest.startsWith(";")) return text;
+      text = text.slice(0, i) + rest;
+      i--;
+    }
+    return text;
+  }
+  function tidyLine(line) {
+    if (/^[ \t]*(;|$)/.test(line)) return line.trimEnd();
+    const words = line.split(/[ \t]+/);
+    const shifted = isCode(words[0]) && !isCode(words[1] ?? "");
+    const [, label, code, rest] = /^([^ \t]*)[ \t]*([^ \t]*)[ \t]*([^]*)$/.exec(shifted ? ` ${line}` : line);
+    if (code.startsWith(";") || code === "") return line.trimEnd().replace(/^[^ \t]+/, (s) => s.toUpperCase());
+    const name = code.toUpperCase();
+    const source2 = `${label.toUpperCase()} ${name} ${NO_OPERAND.has(name) ? rest : joinOperands(rest)}`;
+    const fields = fieldsOf(source2);
+    let out = "";
+    fields.forEach((field, n) => {
+      if (!field) return;
+      const text = source2.slice(field.start, field.end);
+      if (n > 0) out = out.padEnd(Math.max(STOPS[n], out === "" ? 0 : out.length + 1));
+      out += n === 2 ? upperOutsideQuotes(text) : text;
+    });
+    return out.trimEnd();
+  }
+  var ink = (text) => text.replace(/[ \t]/g, "").length;
+  function tidy(source2, caret) {
+    if (isWords(source2)) return { text: source2, caret };
+    let start = 0;
+    let moved = 0;
+    let length = 0;
+    const lines = source2.split("\n").map((line) => {
+      const after = tidyLine(line);
+      if (caret >= start && caret <= start + line.length) {
+        const wanted = ink(line.slice(0, caret - start));
+        let at = 0;
+        for (let seen = 0; seen < wanted && at < after.length; at++) if (!/[ \t]/.test(after[at])) seen++;
+        moved = length + at;
+      }
+      start += line.length + 1;
+      length += after.length + 1;
+      return after;
+    });
+    return { text: lines.join("\n"), caret: moved };
+  }
+
   // src/ui/main.ts
   function $(id) {
     return document.getElementById(id);
@@ -2236,7 +2294,7 @@ footer { border-top: 1px solid var(--line); }
     $("listing").hidden = editing;
     $("editor").hidden = !editing;
     $("code").classList.toggle("hex", isWords(source.value));
-    $("code-head").innerHTML = `<span class="number">    行</span><span class="address-column">番地</span><span class="words">語</span><span>${isWords(source.value) ? "" : "ソース"}</span>${editing && !isWords(source.value) ? `<span class="key">候補<kbd>${COMPLETE_KEY}</kbd></span>` : ""}`;
+    $("code-head").innerHTML = `<span class="number">    行</span><span class="address-column">番地</span><span class="words">語</span><span>${isWords(source.value) ? "" : "ソース"}</span>${editing && !isWords(source.value) ? `<span class="key">候補<kbd>${COMPLETE_KEY}</kbd></span><span class="key">整形<kbd>${TIDY_KEY}</kbd></span>` : ""}`;
     if (editing || !m) return;
     const at = m.finished ? -1 : m.midInstruction ? m.record.address : m.pr;
     const holds = (address, length) => address !== null && at >= address && at < address + length;
@@ -2284,6 +2342,7 @@ footer { border-top: 1px solid var(--line); }
   var MAC = /mac/i.test(navigator.platform);
   var ASSEMBLE_KEY = MAC ? "⌘Enter" : "Ctrl+Enter";
   var COMPLETE_KEY = MAC ? "⌘I" : "Ctrl+Space";
+  var TIDY_KEY = MAC ? "⇧⌥F" : "Shift+Alt+F";
   var setLabel = (id, label) => {
     $(id).querySelector("span").textContent = label;
   };
@@ -2474,12 +2533,27 @@ footer { border-top: 1px solid var(--line); }
     }
     source.setSelectionRange(start + caret, start + caret);
   }
+  function tidySource() {
+    const { text, caret } = tidy(source.value, source.selectionEnd);
+    if (text === source.value) return;
+    const { scrollTop, scrollLeft } = source;
+    applyEdit(0, source.value, { from: 0, to: source.value.length, text, caret });
+    completion.close();
+    source.scrollTop = scrollTop;
+    source.scrollLeft = scrollLeft;
+  }
   var completion = new CompletionBox($("completion"), source, $("colors"), applyEdit);
   source.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     if (isCompletionKey(e)) {
       e.preventDefault();
       completion.open();
+      return;
+    }
+    if (e.code === "KeyF" && e.shiftKey && e.altKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      completion.close();
+      tidySource();
       return;
     }
     if (completion.key(e)) {
