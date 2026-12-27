@@ -21,7 +21,8 @@ th, td { text-align: left; vertical-align: top; border-bottom: 1px solid #d9d4c7
 th { font-weight: normal; color: #69655c; white-space: nowrap; }
 td:first-child { white-space: nowrap; }
 nav a { margin-right: 1.2em; }
-h3 { font-size: 1.05em; margin: 0 0 .4em; }
+h3 { font-size: 1.05em; margin: 1.8em 0 .4em; }
+.pattern h3 { margin-top: 0; }
 .pattern { border-top: 1px solid #d9d4c7; padding: 26px 0 14px; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 0 0 1em; }
 .pair pre { margin: 0; font-size: 14px; }
@@ -31,7 +32,7 @@ h3 { font-size: 1.05em; margin: 0 0 .4em; }
 </style>
 </head>
 <body><main>
-<nav><a href="../">入口</a><a href="../reference/">リファレンス</a><a href="../patterns/">C と CASL II の対応</a></nav>
+<nav><a href="../">入口</a><a href="../reference/">リファレンス</a><a href="../patterns/">C と CASL II の対応</a><a href="../cli/">ターミナルで使う</a></nav>
 <h1>C と CASL II の対応</h1>
 <p>C の書き方と、対応する CASL II のソースを並べた一覧です。変数、if、配列、ポインタ、構造体、関数、文字列、再帰、関数ポインタ、ヒープ、マルチスレッドの考え方などが、CPU から見ると何をしているのかを確かめられます。</p>
 <p>AI に読ませるときは、全部を 1 枚にまとめた <a href="../llms.txt">llms.txt</a> も使えます。</p>

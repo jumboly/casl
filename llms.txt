@@ -4,9 +4,10 @@
 
 - 入口: https://www.jumboly.jp/casl/
 - 教材 0-1「部品はこれだけ」: https://www.jumboly.jp/casl/textbook/0-1.html
-- リファレンス（この文書と同じ内容）: https://www.jumboly.jp/casl/reference/
+- リファレンス（この文書の前半と同じ内容）: https://www.jumboly.jp/casl/reference/
 - C と CASL II の対応（この文書の後半と同じ内容）: https://www.jumboly.jp/casl/patterns/
 - シミュレーター: https://www.jumboly.jp/casl/simulator/
+- ターミナル用の casl: https://www.jumboly.jp/casl/cli/
 
 ## 相談を受ける AI の方へ
 
@@ -252,6 +253,152 @@ https://www.jumboly.jp/casl/simulator/ をパソコンのブラウザで開く�
 - 「1段階」は、取り出す、解読する、実行する、の 3 つに分けて進む。
 - 右の上がレジスタ、下がメモリ。直前の操作で変わった値に色が付く。同じ値を 2進、16進、10進（符号なし・符号付き）で並べている。
 - 書いている間は、Tab で次の欄へ進む。命令や書き方の候補は ⌘I（Ctrl+Space）、整形は ⇧⌥F（Shift+Alt+F）。
+
+## ターミナルで使う
+
+CASL II をターミナルでアセンブルし、実行し、メモリの中身を 16 進で眺め、機械語から逆アセンブルするための小さな道具です。ファイル 1 つで動きます。https://www.jumboly.jp/casl/cli/ から `casl.mjs` をダウンロードする。
+
+### 用意するもの
+
+- Node.js 22 以上。ターミナルで `node --version` と打ち、`v22` 以上の数字が出れば使える。なければ https://nodejs.org/ から入れる。
+- `casl.mjs` と、ソースを書いたファイル（文字コードは UTF-8）を、同じフォルダーに置く。ターミナルは `cd` でそのフォルダーへ移っておく。
+
+使い方だけを見るには `node casl.mjs`。表示される案内の `casl` は、`node casl.mjs` と読み替える。
+
+ここでは、次のソースを `hello.cas` という名前で置く。
+
+```
+MAIN    START
+        OUT   MSG,LEN
+        LD    GR1,COUNT
+        LAD   GR1,1,GR1
+        ST    GR1,COUNT
+        RET
+MSG     DC    'HI'
+LEN     DC    2
+COUNT   DC    0
+        END
+```
+
+### 1. アセンブルする
+
+ソースを機械語に直し、`hello.hex` を作る。左から、番地、機械語、ソース。`OUT` の下の `PUSH` から `POP` までは、`OUT` が広がったもの。
+
+```
+node casl.mjs asm hello.cas
+
+----  語なし     MAIN    START
+----  語なし             OUT   MSG,LEN
+1000  7001 0000            PUSH 0,GR1
+1002  7002 0000            PUSH 0,GR2
+1004  1210 1013            LAD GR1,MSG
+1006  1220 1015            LAD GR2,LEN
+1008  F000 0002            SVC 2
+100A  7120                 POP GR2
+100B  7110                 POP GR1
+100C  1010 1016          LD    GR1,COUNT
+100E  1211 0001          LAD   GR1,1,GR1
+1010  1110 1016          ST    GR1,COUNT
+1012  8100               RET
+1013  0048 0049  MSG     DC    'HI'
+1015  0002       LEN     DC    2
+1016  0000       COUNT   DC    0
+----  語なし             END
+
+hello.hex に 23 語を書いた
+```
+
+### 2. 実行する
+
+機械語のファイルだけを使う。`hello.cas` は、もう要らない。
+
+```
+node casl.mjs run hello.hex
+
+HI
+----
+GR0 0000  GR1 0001  GR2 0000  GR3 0000  GR4 0000  GR5 0000  GR6 0000  GR7 0000
+SP  FF00  PR  FF00  OF 0  SF 0  ZF 1
+1016 番地  0000 → 0001
+終了（11 命令）
+```
+
+### 3. メモリを 16 進で見る
+
+`dump` は、実行せず、メモリに置いた直後を表示する。1 行に 8 語で、右の `|` の間は、その語を文字の番号として読んだもの。`*` は、まだ何も書いていない所を省いた印。
+
+```
+node casl.mjs dump hello.hex
+
+番地    +0   +1   +2   +3    +4   +5   +6   +7
+*
+1000  7001 0000 7002 0000  1210 1013 1220 1015  |........|  PR=1000
+1008  F000 0002 7120 7110  1010 1016 1211 0001  |........|
+1010  1110 1016 8100 0048  0049 0002 0000 CDCD  |...HI...|
+*
+FEF8  CDCD CDCD CDCD CDCD  CDCD CDCD CDCD FF00  |........|  SP=FEFF
+*
+```
+
+`run` に `--dump` を付けると、実行した後のメモリも表示する。上と見比べると、どの語が変わったか分かる。
+
+```
+node casl.mjs run hello.hex --dump
+
+HI
+----
+GR0 0000  GR1 0001  GR2 0000  GR3 0000  GR4 0000  GR5 0000  GR6 0000  GR7 0000
+SP  FF00  PR  FF00  OF 0  SF 0  ZF 1
+1016 番地  0000 → 0001
+
+番地    +0   +1   +2   +3    +4   +5   +6   +7
+*
+1000  7001 0000 7002 0000  1210 1013 1220 1015  |........|
+1008  F000 0002 7120 7110  1010 1016 1211 0001  |........|
+1010  1110 1016 8100 0048  0049 0002 0001 CDCD  |...HI...|
+*
+FEF8  CDCD CDCD CDCD CDCD  CDCD 0000 0000 FF00  |........|
+FF00  CDCD CDCD CDCD CDCD  CDCD CDCD CDCD CDCD  |........|  PR=FF00 SP=FF00
+*
+
+終了（11 命令）
+```
+
+### 4. 機械語から読み直す（逆アセンブル）
+
+`disasm` は、機械語を CASL II の行に読み直す。
+
+```
+node casl.mjs disasm hello.hex
+
+                 MAIN    START
+1000  7001 0000          PUSH  #0000,GR1
+1002  7002 0000          PUSH  #0000,GR2
+1004  1210 1013          LAD   GR1,#1013
+1006  1220 1015          LAD   GR2,#1015
+1008  F000 0002          SVC   #0002
+100A  7120               POP   GR2
+100B  7110               POP   GR1
+100C  1010 1016          LD    GR1,#1016
+100E  1211 0001          LAD   GR1,#0001,GR1
+1010  1110 1016          ST    GR1,#1016
+1012  8100               RET
+1013  0048               DC    #0048
+1014  0049               DC    #0049
+1015  0002               DC    #0002
+1016  0000               NOP
+                         END
+```
+
+元のソースと見比べると、完全には戻らない。戻らないものは、機械語に入っていなかったもの。
+
+- `MSG` や `COUNT` という名前は無い。あるのは番地だけ。
+- `OUT` は無い。広がった後の命令だけが残っている。
+- `COUNT` の `0` は `NOP` になった。`0000` という語は、値の 0 とも、命令の `NOP` とも読める。どちらのつもりだったかは、どこにも書かれていない。
+- `LAD GR1,1,GR1` の `1` は `#0001` になった。数なのか番地なのかも、書かれていない。
+- `DS` とコメントも戻らない。`DS` の場所は、目印の値 `CDCD` の `DC` になる。
+
+それでも、出てきた行だけを（左の番地と機械語は除いて）アセンブルし直すと、同じ機械語になる。CPU にとっては、これで全部そろっている。
 
 ## C と CASL II の対応
 

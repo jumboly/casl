@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ターミナルで使う casl</title>
+<meta name="description" content="CASL II をターミナルでアセンブルし、実行し、メモリの中身を 16 進で眺め、機械語から逆アセンブルするための小さな道具です。ファイル 1 つで動きます。">
+<style>
+:root { color-scheme: light; }
+body { margin: 0; background: #fbfaf5; color: #2b2a27; font: 16px/1.85 "Hiragino Sans", "Yu Gothic Medium", "Yu Gothic", Meiryo, system-ui, sans-serif; line-break: strict; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 24px 96px; }
+h1 { font-size: 1.6em; line-height: 1.4; margin: 0 0 .8em; }
+h2 { font-size: 1.2em; margin: 2.6em 0 .6em; }
+p, ul { max-width: 46em; margin: 0 0 1em; }
+a { color: #1f5f8b; }
+code, pre { font: .94em/1.6 ui-monospace, "SF Mono", Menlo, Consolas, "BIZ UDGothic", monospace; }
+pre { background: #f1eee4; padding: 14px 18px; overflow-x: auto; }
+.scroll { overflow-x: auto; margin: 0 0 1.4em; }
+table { border-collapse: collapse; font-size: .92em; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; border-bottom: 1px solid #d9d4c7; padding: 7px 18px 7px 0; min-width: 4.5em; }
+th { font-weight: normal; color: #69655c; white-space: nowrap; }
+td:first-child { white-space: nowrap; }
+nav a { margin-right: 1.2em; }
+h3 { font-size: 1.05em; margin: 1.8em 0 .4em; }
+.pattern h3 { margin-top: 0; }
+.pattern { border-top: 1px solid #d9d4c7; padding: 26px 0 14px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 0 0 1em; }
+.pair pre { margin: 0; font-size: 14px; }
+.pair p { margin: 0 0 .2em; color: #69655c; font-size: .9em; }
+.toc { column-width: 15em; }
+@media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body><main>
+<nav><a href="../">入口</a><a href="../reference/">リファレンス</a><a href="../patterns/">C と CASL II の対応</a><a href="../cli/">ターミナルで使う</a></nav>
+<h1>ターミナルで使う casl</h1>
+<p>CASL II をターミナルでアセンブルし、実行し、メモリの中身を 16 進で眺め、機械語から逆アセンブルするための小さな道具です。ファイル 1 つで動きます。</p>
+<p>AI に読ませるときは、全部を 1 枚にまとめた <a href="../llms.txt">llms.txt</a> も使えます。</p>
+<p><a href="casl.mjs" download>casl.mjs をダウンロード</a></p>
+<h3>用意するもの</h3>
+<ul><li>Node.js 22 以上。ターミナルで <code>node --version</code> と打ち、<code>v22</code> 以上の数字が出れば使える。なければ <a href="https://nodejs.org/">https://nodejs.org/</a> から入れる。</li><li><code>casl.mjs</code> と、ソースを書いたファイル（文字コードは UTF-8）を、同じフォルダーに置く。ターミナルは <code>cd</code> でそのフォルダーへ移っておく。</li></ul>
+<p>使い方だけを見るには <code>node casl.mjs</code>。表示される案内の <code>casl</code> は、<code>node casl.mjs</code> と読み替える。</p>
+<p>ここでは、次のソースを <code>hello.cas</code> という名前で置く。</p>
+<pre>MAIN    START
+        OUT   MSG,LEN
+        LD    GR1,COUNT
+        LAD   GR1,1,GR1
+        ST    GR1,COUNT
+        RET
+MSG     DC    'HI'
+LEN     DC    2
+COUNT   DC    0
+        END</pre>
+<h3>1. アセンブルする</h3>
+<p>ソースを機械語に直し、<code>hello.hex</code> を作る。左から、番地、機械語、ソース。<code>OUT</code> の下の <code>PUSH</code> から <code>POP</code> までは、<code>OUT</code> が広がったもの。</p>
+<pre>node casl.mjs asm hello.cas
+
+----  語なし     MAIN    START
+----  語なし             OUT   MSG,LEN
+1000  7001 0000            PUSH 0,GR1
+1002  7002 0000            PUSH 0,GR2
+1004  1210 1013            LAD GR1,MSG
+1006  1220 1015            LAD GR2,LEN
+1008  F000 0002            SVC 2
+100A  7120                 POP GR2
+100B  7110                 POP GR1
+100C  1010 1016          LD    GR1,COUNT
+100E  1211 0001          LAD   GR1,1,GR1
+1010  1110 1016          ST    GR1,COUNT
+1012  8100               RET
+1013  0048 0049  MSG     DC    'HI'
+1015  0002       LEN     DC    2
+1016  0000       COUNT   DC    0
+----  語なし             END
+
+hello.hex に 23 語を書いた</pre>
+<h3>2. 実行する</h3>
+<p>機械語のファイルだけを使う。<code>hello.cas</code> は、もう要らない。</p>
+<pre>node casl.mjs run hello.hex
+
+HI
+----
+GR0 0000  GR1 0001  GR2 0000  GR3 0000  GR4 0000  GR5 0000  GR6 0000  GR7 0000
+SP  FF00  PR  FF00  OF 0  SF 0  ZF 1
+1016 番地  0000 → 0001
+終了（11 命令）</pre>
+<h3>3. メモリを 16 進で見る</h3>
+<p><code>dump</code> は、実行せず、メモリに置いた直後を表示する。1 行に 8 語で、右の <code>|</code> の間は、その語を文字の番号として読んだもの。<code>*</code> は、まだ何も書いていない所を省いた印。</p>
+<pre>node casl.mjs dump hello.hex
+
+番地    +0   +1   +2   +3    +4   +5   +6   +7
+*
+1000  7001 0000 7002 0000  1210 1013 1220 1015  |........|  PR=1000
+1008  F000 0002 7120 7110  1010 1016 1211 0001  |........|
+1010  1110 1016 8100 0048  0049 0002 0000 CDCD  |...HI...|
+*
+FEF8  CDCD CDCD CDCD CDCD  CDCD CDCD CDCD FF00  |........|  SP=FEFF
+*</pre>
+<p><code>run</code> に <code>--dump</code> を付けると、実行した後のメモリも表示する。上と見比べると、どの語が変わったか分かる。</p>
+<pre>node casl.mjs run hello.hex --dump
+
+HI
+----
+GR0 0000  GR1 0001  GR2 0000  GR3 0000  GR4 0000  GR5 0000  GR6 0000  GR7 0000
+SP  FF00  PR  FF00  OF 0  SF 0  ZF 1
+1016 番地  0000 → 0001
+
+番地    +0   +1   +2   +3    +4   +5   +6   +7
+*
+1000  7001 0000 7002 0000  1210 1013 1220 1015  |........|
+1008  F000 0002 7120 7110  1010 1016 1211 0001  |........|
+1010  1110 1016 8100 0048  0049 0002 0001 CDCD  |...HI...|
+*
+FEF8  CDCD CDCD CDCD CDCD  CDCD 0000 0000 FF00  |........|
+FF00  CDCD CDCD CDCD CDCD  CDCD CDCD CDCD CDCD  |........|  PR=FF00 SP=FF00
+*
+
+終了（11 命令）</pre>
+<h3>4. 機械語から読み直す（逆アセンブル）</h3>
+<p><code>disasm</code> は、機械語を CASL II の行に読み直す。</p>
+<pre>node casl.mjs disasm hello.hex
+
+                 MAIN    START
+1000  7001 0000          PUSH  #0000,GR1
+1002  7002 0000          PUSH  #0000,GR2
+1004  1210 1013          LAD   GR1,#1013
+1006  1220 1015          LAD   GR2,#1015
+1008  F000 0002          SVC   #0002
+100A  7120               POP   GR2
+100B  7110               POP   GR1
+100C  1010 1016          LD    GR1,#1016
+100E  1211 0001          LAD   GR1,#0001,GR1
+1010  1110 1016          ST    GR1,#1016
+1012  8100               RET
+1013  0048               DC    #0048
+1014  0049               DC    #0049
+1015  0002               DC    #0002
+1016  0000               NOP
+                         END</pre>
+<p>元のソースと見比べると、完全には戻らない。戻らないものは、機械語に入っていなかったもの。</p>
+<ul><li><code>MSG</code> や <code>COUNT</code> という名前は無い。あるのは番地だけ。</li><li><code>OUT</code> は無い。広がった後の命令だけが残っている。</li><li><code>COUNT</code> の <code>0</code> は <code>NOP</code> になった。<code>0000</code> という語は、値の 0 とも、命令の <code>NOP</code> とも読める。どちらのつもりだったかは、どこにも書かれていない。</li><li><code>LAD GR1,1,GR1</code> の <code>1</code> は <code>#0001</code> になった。数なのか番地なのかも、書かれていない。</li><li><code>DS</code> とコメントも戻らない。<code>DS</code> の場所は、目印の値 <code>CDCD</code> の <code>DC</code> になる。</li></ul>
+<p>それでも、出てきた行だけを（左の番地と機械語は除いて）アセンブルし直すと、同じ機械語になる。CPU にとっては、これで全部そろっている。</p>
+</main></body>
+</html>
