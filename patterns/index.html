@@ -38,12 +38,13 @@ h3 { font-size: 1.05em; margin: 0 0 .4em; }
 <h2>先に知っておくこと</h2>
 <ul><li>C の <code>int</code>、<code>char</code>、ポインタは、どれも 1 語（16 ビット）とみなす。番地も 1 語ごとに付くので、<code>int</code> の配列では添字をそのまま足せる。</li><li>引数は GR1、GR2、… の順に入れ、戻り値は GR0 に入れる。呼ばれた側はどのレジスタを書き換えてもよいことにし、呼ぶ側が、後で使う値を呼ぶ前に PUSH で取っておき、戻ったら POP で戻す。これは CPU の決まりではなく、この教材の約束事。</li><li><code>PUSH 0,GR1</code> で GR1 の値を積む（GR2〜GR7 も同じ形。GR0 はこの形では積めない）。<code>PUSH GR1</code> とは書けない。</li><li>SP は命令のオペランドに書けない。スタックの途中を直接読むことはできないので、番地で触るローカル変数は、別に用意した場所を GR7 などで指して使う。</li><li>GR0 は指標（x）に使えない。番地を入れるレジスタは GR1〜GR7 から選ぶ。</li><li>オペランドに式は書けない。<code>A+1</code> は誤り。A の番地を <code>LAD GR2,A</code> で入れ、<code>1,GR2</code> と書く。</li><li>掛け算と割り算の命令はない。2 倍、4 倍はシフト、それ以外は足し算の繰り返しなどで作る。</li><li>C# の class の代入は、番地を写すこと。C のポインタの代入（<code>p = &amp;a</code>）と同じ形で示せる。struct の代入は、中身を写すこと。</li><li>「以上」「以下」で飛ぶ命令はない。JPL は「より大きい」、JMI は「より小さい」なので、JZE と組み合わせる。</li><li>DC と DS は、最後の RET より後ろに置く。前に置くと、値が命令として実行される。</li><li>レジスタに定数を入れるのは <code>LAD GR1,5</code>。<code>LD GR1,5</code> は 5 番地の中身を読む。</li><li>DS で空けた場所の最初の値は 0 ではない。0 から始めるなら <code>DC 0</code> と書く。</li></ul>
 <h2>一覧</h2>
-<p>どのソースも、シミュレーターで実行し、C と同じ結果になることを確かめてあります。</p>
+<p>どのソースも、シミュレーターで実行し、C と同じ結果になることを確かめてあります（スタックオーバーフロー、戻り番地の書き換え、任意コード実行の 3 本は、わざと壊す例なので、C とは比べていません）。</p>
 <div class="scroll"><table><thead><tr><th>説明したいこと</th><th>お手本</th></tr></thead><tbody><tr><td>変数、代入、グローバル変数、static</td><td><a href="#c-variable">変数と代入</a>、<a href="#c-global-local">グローバル変数とローカル変数</a></td></tr>
 <tr><td>ローカル変数、変数の寿命、スコープ</td><td><a href="#c-global-local">グローバル変数とローカル変数</a>、<a href="#c-local">ローカル変数の置き場所</a>、<a href="#c-recursion">再帰</a></td></tr>
 <tr><td>関数の呼び出し、引数、戻り値</td><td><a href="#c-function">関数・引数・戻り値</a>、<a href="#c-call-nested">関数から関数を呼ぶ</a></td></tr>
 <tr><td>値渡し、参照渡し、C# の ref と out</td><td><a href="#c-swap">値渡しと番地渡し</a>、<a href="#c-struct-pointer">構造体のポインタを渡す</a></td></tr>
-<tr><td>再帰、スタックオーバーフロー</td><td><a href="#c-recursion">再帰</a>、<a href="#c-call-nested">関数から関数を呼ぶ</a></td></tr>
+<tr><td>再帰</td><td><a href="#c-recursion">再帰</a>、<a href="#c-call-nested">関数から関数を呼ぶ</a></td></tr>
+<tr><td>スタックオーバーフロー、止まらない再帰</td><td><a href="#c-stack-overflow">スタックオーバーフロー</a>、<a href="#c-recursion">再帰</a></td></tr>
 <tr><td>配列、範囲外アクセス、2 次元配列</td><td><a href="#c-array">配列</a>、<a href="#c-array-2d">2 次元配列</a>、<a href="#c-pointer-walk">ポインタで配列をたどる</a></td></tr>
 <tr><td>ポインタ、NULL、ポインタのポインタ</td><td><a href="#c-pointer">ポインタ</a>、<a href="#c-pointer-walk">ポインタで配列をたどる</a>、<a href="#c-list">連結リスト</a></td></tr>
 <tr><td>構造体、入れ子の構造体、クラスのフィールド、共用体</td><td><a href="#c-struct">構造体</a>、<a href="#c-struct-pointer">構造体のポインタを渡す</a>、<a href="#c-struct-array">構造体の配列</a></td></tr>
@@ -56,8 +57,9 @@ h3 { font-size: 1.05em; margin: 0 0 .4em; }
 <tr><td>ビット演算、シフト、掛け算</td><td><a href="#c-flags">ビット演算とフラグ</a>、<a href="#c-multiply">掛け算</a></td></tr>
 <tr><td>malloc、new、ヒープ、メモリリーク、解放後の利用、GC</td><td><a href="#c-heap">malloc とヒープ</a>、<a href="#c-list">連結リスト</a>、<a href="#c-local">ローカル変数の置き場所</a></td></tr>
 <tr><td>連結リスト、木、スタックやキューなどのデータ構造</td><td><a href="#c-list">連結リスト</a>、<a href="#c-struct">構造体</a>、<a href="#c-array">配列</a></td></tr>
+<tr><td>バッファーオーバーラン、任意コード実行、その防ぎ方</td><td><a href="#c-overrun-neighbor">バッファーオーバーラン（隣の変数が変わる）</a>、<a href="#c-overrun-return">バッファーオーバーラン（戻り番地が変わる）</a>、<a href="#c-code-injection">任意コード実行</a>、<a href="#c-bounds-check">範囲を確かめる（C# の配列）</a></td></tr>
 <tr><td>マルチスレッド、競合、ロック</td><td><a href="#c-thread-stack">マルチスレッドの模型（スタックは別、共有は 1 つ）</a>、<a href="#c-thread-race">マルチスレッドの模型（同時に足すと消える）</a>、<a href="#c-heap">malloc とヒープ</a></td></tr></tbody></table></div>
-<ul class="toc"><li><a href="#c-variable">変数と代入</a></li><li><a href="#c-pointer">ポインタ</a></li><li><a href="#c-if">if と else</a></li><li><a href="#c-switch">switch</a></li><li><a href="#c-while">while</a></li><li><a href="#c-array">配列</a></li><li><a href="#c-array-2d">2 次元配列</a></li><li><a href="#c-pointer-walk">ポインタで配列をたどる</a></li><li><a href="#c-struct">構造体</a></li><li><a href="#c-struct-pointer">構造体のポインタを渡す</a></li><li><a href="#c-struct-copy">構造体の代入</a></li><li><a href="#c-struct-array">構造体の配列</a></li><li><a href="#c-list">連結リスト</a></li><li><a href="#c-function">関数・引数・戻り値</a></li><li><a href="#c-global-local">グローバル変数とローカル変数</a></li><li><a href="#c-call-nested">関数から関数を呼ぶ</a></li><li><a href="#c-swap">値渡しと番地渡し</a></li><li><a href="#c-recursion">再帰</a></li><li><a href="#c-local">ローカル変数の置き場所</a></li><li><a href="#c-function-pointer">関数ポインタ</a></li><li><a href="#c-string">文字列</a></li><li><a href="#c-escape">エスケープシーケンス</a></li><li><a href="#c-string-copy">文字列のコピー</a></li><li><a href="#c-digit">文字と数</a></li><li><a href="#c-signed">符号ありとなし</a></li><li><a href="#c-multiply">掛け算</a></li><li><a href="#c-flags">ビット演算とフラグ</a></li><li><a href="#c-heap">malloc とヒープ</a></li><li><a href="#c-closure">ラムダ・デリゲート・メソッド</a></li><li><a href="#c-thread-stack">マルチスレッドの模型（スタックは別、共有は 1 つ）</a></li><li><a href="#c-thread-race">マルチスレッドの模型（同時に足すと消える）</a></li></ul>
+<ul class="toc"><li><a href="#c-variable">変数と代入</a></li><li><a href="#c-pointer">ポインタ</a></li><li><a href="#c-if">if と else</a></li><li><a href="#c-switch">switch</a></li><li><a href="#c-while">while</a></li><li><a href="#c-array">配列</a></li><li><a href="#c-array-2d">2 次元配列</a></li><li><a href="#c-pointer-walk">ポインタで配列をたどる</a></li><li><a href="#c-struct">構造体</a></li><li><a href="#c-struct-pointer">構造体のポインタを渡す</a></li><li><a href="#c-struct-copy">構造体の代入</a></li><li><a href="#c-struct-array">構造体の配列</a></li><li><a href="#c-list">連結リスト</a></li><li><a href="#c-function">関数・引数・戻り値</a></li><li><a href="#c-global-local">グローバル変数とローカル変数</a></li><li><a href="#c-call-nested">関数から関数を呼ぶ</a></li><li><a href="#c-swap">値渡しと番地渡し</a></li><li><a href="#c-recursion">再帰</a></li><li><a href="#c-stack-overflow">スタックオーバーフロー</a></li><li><a href="#c-local">ローカル変数の置き場所</a></li><li><a href="#c-function-pointer">関数ポインタ</a></li><li><a href="#c-string">文字列</a></li><li><a href="#c-escape">エスケープシーケンス</a></li><li><a href="#c-string-copy">文字列のコピー</a></li><li><a href="#c-digit">文字と数</a></li><li><a href="#c-signed">符号ありとなし</a></li><li><a href="#c-multiply">掛け算</a></li><li><a href="#c-flags">ビット演算とフラグ</a></li><li><a href="#c-heap">malloc とヒープ</a></li><li><a href="#c-closure">ラムダ・デリゲート・メソッド</a></li><li><a href="#c-thread-stack">マルチスレッドの模型（スタックは別、共有は 1 つ）</a></li><li><a href="#c-thread-race">マルチスレッドの模型（同時に足すと消える）</a></li><li><a href="#c-overrun-neighbor">バッファーオーバーラン（隣の変数が変わる）</a></li><li><a href="#c-overrun-return">バッファーオーバーラン（戻り番地が変わる）</a></li><li><a href="#c-code-injection">任意コード実行</a></li><li><a href="#c-bounds-check">範囲を確かめる（C# の配列）</a></li></ul>
 <section class="pattern" id="c-variable"><h3>変数と代入: c = a + b</h3>
 <div class="pair"><div><p>C</p><pre>int a = 3, b = 5, c;
 
@@ -494,6 +496,22 @@ BASE    LAD   GR0,0
 R       DS    1
         END</pre></div></div>
 <ul><li>原理: 自分を呼ぶための仕組みはない。ふつうの CALL と同じで、戻る番地と取っておく値が、回数の分だけスタックに積まれる。</li><li>見る所: スタックに、n と戻り番地が交互に並ぶ。</li></ul></section>
+<section class="pattern" id="c-stack-overflow"><h3>スタックオーバーフロー: 止まらない再帰</h3>
+<div class="pair"><div><p>C</p><pre>void f(int n) {
+    f(n + 1);       /* 終わりの条件がない */
+}
+
+int main(void) {
+    f(0);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,0
+        CALL  F
+        RET
+F       LAD   GR1,1,GR1       ; 呼ばれた回数を数える
+        CALL  F               ; 戻り番地が 1 つ積まれる
+        RET
+        END</pre></div></div>
+<ul><li>原理: 呼ぶたびに戻り番地が積まれ、戻らなければ減らない。スタックの場所には限りがあるので、いつかほかの物が置いてある場所に届く。</li><li>約束事: COMET II にはあふれを見張る仕組みがないので、積んだ値がプログラムを上書きして壊れるまで進む。本物のパソコンでは、OS が見張っていて、壊す前にプログラムを止める。</li><li>見る所: 最初は「1命令」で、SP が 1 ずつ減り、同じ戻り番地が並ぶのを見る。次に「実行」すると、エラーで止まる。GR1 が呼ばれた回数（10進 符号なしの列）で、ソースの CALL F の場所のメモリが、命令ではなく戻り番地に変わっている。</li></ul></section>
 <section class="pattern" id="c-local"><h3>ローカル変数の置き場所: 関数の中の配列 t[2]</h3>
 <div class="pair"><div><p>C</p><pre>int r;
 
@@ -842,5 +860,151 @@ int main(void) {
 TOTAL   DC    0
         END</pre></div></div>
 <ul><li>原理: total++ は 1 つの動作ではなく、読む・足す・書くの 3 つ。間に別のスレッドが入ると、古い値に足した結果で上書きし、1 回分が消える。ロックは、この 3 つの間に割り込ませないためのもの。</li><li>約束事: COMET II にスレッドはないので、割り込まれた順番に命令を並べた模型。GR1 をスレッド 1、GR2 をスレッド 2 のレジスタに見立てている。</li><li>見る所: 2 回目の ST の後も、TOTAL は 2 ではなく 1 のまま。</li></ul></section>
+<section class="pattern" id="c-overrun-neighbor"><h3>バッファーオーバーラン（隣の変数が変わる）: 4 マスの場所に 5 つ書く</h3>
+<div class="pair"><div><p>C</p><pre>struct account { char name[4]; char admin; };
+struct account a = {&quot;&quot;, 0};
+char input[5] = {'A', 'B', 'C', 'D', 1};
+int n = 5;              /* 相手が送ってきた長さ */
+
+int main(void) {
+    int i;
+    for (i = 0; i &lt; n; i++) a.name[i] = input[i];
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,0           ; i = 0
+LOOP    CPA   GR1,N
+        JPL   DONE
+        JZE   DONE
+        LD    GR2,INPUT,GR1
+        ST    GR2,NAME,GR1    ; name に収まるかは、誰も確かめない
+        LAD   GR1,1,GR1
+        JUMP  LOOP
+DONE    RET
+NAME    DC    0,0,0,0
+ADMIN   DC    0               ; name のすぐ隣
+INPUT   DC    'ABCD',1
+N       DC    5
+        END</pre></div></div>
+<ul><li>原理: name[4] は「先頭の番地 + 4」のことで、そこにあるのは隣の変数。配列の長さはメモリに記録されていないので、書きすぎても CPU は気づかない。</li><li>約束事: 範囲の外に書いた C のプログラムがどう動くかは、C の規格では決まっていない。隣に何が置かれるかも、コンパイラしだい。</li><li>見る所: 5 回目の ST GR2,NAME,GR1 で、ADMIN が 1 になる。ソースに ADMIN へ書く命令はない。N を 4 にすると変わらない。</li></ul></section>
+<section class="pattern" id="c-overrun-return"><h3>バッファーオーバーラン（戻り番地が変わる）: 呼んでいない関数が動く</h3>
+<div class="pair"><div><p>C</p><pre>int input[3] = {5, 6, (int)secret};   /* 3 つ目は secret の番地 */
+int n = 3;
+int back = 0, opened = 0;
+
+void secret(void) { opened = 9; }     /* どこからも呼んでいない */
+
+void read_input(void) {
+    int buf[2];
+    int i;
+    for (i = 0; i &lt; n; i++) buf[i] = input[i];
+}
+
+int main(void) {
+    read_input();
+    back = 1;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        CALL  READ
+        LAD   GR1,1
+        ST    GR1,BACK        ; 正しく戻れば、ここを通る
+        RET
+READ    PUSH  0               ; buf の 2 マスをスタックに取る
+        PUSH  0
+        LAD   GR1,0
+LOOP    LD    GR2,INPUT,GR1
+        ST    GR2,#FEFC,GR1   ; buf[i]。buf は FEFC から 2 マス
+        LAD   GR1,1,GR1
+        CPA   GR1,N
+        JMI   LOOP
+        POP   GR3             ; buf を返す
+        POP   GR3
+        RET                   ; 積まれている値へ飛ぶ
+SECRET  LAD   GR1,9
+        ST    GR1,OPENED
+        RET
+INPUT   DC    5,6,SECRET
+N       DC    3
+BACK    DC    0
+OPENED  DC    0
+        END</pre></div></div>
+<ul><li>原理: スタックでは、ローカル変数の近くに戻り番地が置かれる。RET は、そこにある値へ飛ぶだけで、CALL が積んだものかどうかは確かめない。だから、入力した値が行き先になる。</li><li>約束事: COMET II では SP を基準に読み書きできないので、buf の番地を #FEFC と直接書いた。C の側は考え方を示すもので、そのままでは動かない。本物のコンパイラや OS には、戻り番地の書き換えを見つける仕組みがある。</li><li>見る所: 3 回目の ST GR2,#FEFC,GR1 で、FEFE 番地の戻り番地が SECRET の番地に変わる。N を 2 にすると BACK が 1 になり、正しく戻る。3 つ目を 7 にすると、でたらめな番地へ飛んで止まる。</li></ul></section>
+<section class="pattern" id="c-code-injection"><h3>任意コード実行: 入力したデータが命令として動く</h3>
+<div class="pair"><div><p>C</p><pre>int result = 0;
+
+/* 中身は「result に 9 を入れて戻る」という機械語。最後は buf 自身の番地 */
+int input[6] = {0x1210, 9, 0x1110, (int)&amp;result, 0x8100, 0xFEF9};
+int n = 6;
+
+void read_input(void) {
+    int buf[5];
+    int i;
+    for (i = 0; i &lt; n; i++) buf[i] = input[i];
+}
+
+int main(void) {
+    read_input();
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        CALL  READ
+        RET
+READ    PUSH  0               ; buf の 5 マスをスタックに取る
+        PUSH  0
+        PUSH  0
+        PUSH  0
+        PUSH  0
+        LAD   GR1,0
+LOOP    LD    GR2,INPUT,GR1
+        ST    GR2,#FEF9,GR1   ; buf[i]。buf は FEF9 から 5 マス
+        LAD   GR1,1,GR1
+        CPA   GR1,N
+        JMI   LOOP
+        POP   GR3             ; buf を返す。値は消えない
+        POP   GR3
+        POP   GR3
+        POP   GR3
+        POP   GR3
+        RET                   ; buf の先頭へ飛ぶ
+INPUT   DC    #1210,9         ; LAD GR1,9 と同じ値
+        DC    #1110,RESULT    ; ST GR1,RESULT と同じ値
+        DC    #8100           ; RET と同じ値
+        DC    #FEF9           ; 戻り番地に重なる。buf の番地
+N       DC    6
+RESULT  DC    0
+        END</pre></div></div>
+<ul><li>原理: 命令と値は、メモリでは区別がない。PR が指した所が命令になる。戻り番地を入力の置き場所に向ければ、送ったデータがそのままプログラムとして動く。</li><li>約束事: C の側は考え方を示すもので、そのままでは動かない。本物のパソコンでは、スタックに置いたものは命令として実行できないように OS と CPU が印を付け、置き場所の番地も毎回変えている。COMET II にはどちらもない。</li><li>見る所: RET の後に、PR が FEF9 になる。ソースに書いていない命令が、「取り出す・解読する」の欄に出てくる。ソースには RESULT へ書く命令がないのに、RESULT が 9 になる。</li></ul></section>
+<section class="pattern" id="c-bounds-check"><h3>範囲を確かめる（C# の配列）: 長さを一緒に持っておく</h3>
+<div class="pair"><div><p>C</p><pre>int box[5] = {4, 0, 0, 0, 0};   /* 先頭に長さ。中身は 4 マス */
+int failed = 0;
+
+void set(int *a, int i, int v) {
+    if (i &lt; 0 || i &gt;= a[0]) {
+        failed = 1;
+        return;
+    }
+    a[1 + i] = v;
+}
+
+int main(void) {
+    set(box, 3, 7);
+    set(box, 4, 9);             /* 範囲の外 */
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,BOX
+        LAD   GR2,3
+        LAD   GR3,7
+        CALL  SET
+        LAD   GR1,BOX
+        LAD   GR2,4           ; 範囲の外
+        LAD   GR3,9
+        CALL  SET
+        RET
+SET     CPL   GR2,0,GR1       ; i と長さを比べる。負の数も大きい数とみなされる
+        JMI   INSIDE
+        LAD   GR0,1
+        ST    GR0,FAILED      ; 書かずに断る
+        RET
+INSIDE  ADDL  GR1,GR2
+        ST    GR3,1,GR1       ; 長さの分、1 つずらす
+        RET
+BOX     DC    4,0,0,0,0
+FAILED  DC    0
+        END</pre></div></div>
+<ul><li>原理: 長さをメモリに置いておき、書く前に毎回比べれば、はみ出しは防げる。その分、命令が増える。C# の配列はこれを自動で行い、外れたら例外にする。C は確かめないので速いが、確かめる責任は書く人にある。</li><li>約束事: 長さを先頭に置くのは、ここでの作り方。C# の実際の並びは、これより項目が多い。</li><li>見る所: 1 回目の SET は ST まで進み、2 回目は CPL の後で FAILED の側へ分かれる。BOX の次のマスは変わらない。</li></ul></section>
 </main></body>
 </html>

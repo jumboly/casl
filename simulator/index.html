@@ -194,6 +194,7 @@ footer { border-top: 1px solid var(--line); }
   <button id="stage"><span>1段階</span><kbd>S</kbd></button>
   <button id="run"><span>実行</span><kbd>R</kbd></button>
   <button id="reset"><span>リセット</span><kbd>0</kbd></button>
+  <button id="to-dc"><span>DCにする</span><kbd>D</kbd></button>
   <div id="status" role="status"></div>
   <button id="open-reference">リファレンス</button>
   <select id="theme" aria-label="表示のテーマ">
@@ -1320,11 +1321,11 @@ footer { border-top: 1px solid var(--line); }
     }
     return parts.filter((p) => p.text !== "");
   }
-  function wordParts(row, i) {
-    const text = hex4(row.words[i]);
-    if (row.fromLabel[i]) return [{ text, kind: "label" }];
-    if (i > 0 || row.kind !== "machine" && row.kind !== "expansion") return [{ text, kind: null }];
-    const { form, length } = findByOp(row.words[0] >> 8);
+  function wordParts(row2, i) {
+    const text = hex4(row2.words[i]);
+    if (row2.fromLabel[i]) return [{ text, kind: "label" }];
+    if (i > 0 || row2.kind !== "machine" && row2.kind !== "expansion") return [{ text, kind: null }];
+    const { form, length } = findByOp(row2.words[0] >> 8);
     const usesR = form !== "none" && form !== "adr,x";
     const usesX = form === "r1,r2" || length === 2 && text[3] !== "0";
     return [
@@ -1566,8 +1567,8 @@ footer { border-top: 1px solid var(--line); }
   function matching(items, typed) {
     return items.filter((c) => c.text.startsWith(typed.toUpperCase()));
   }
-  function suggest(lines, row, caret) {
-    const line = lines[row];
+  function suggest(lines, row2, caret) {
+    const line = lines[row2];
     const [label, code, operand, comment] = fieldsOf(line);
     if (comment && caret >= comment.start) return null;
     const word = (f, all2) => {
@@ -1676,9 +1677,9 @@ footer { border-top: 1px solid var(--line); }
     let address = origin;
     return text.split("\n").map((raw, i) => {
       const words = withoutComments(raw).split(/\s+/).filter(Boolean).map((t) => Number.parseInt(t, 16));
-      const row = { line: i + 1, address, words, comment: /;.*$/.exec(raw)?.[0] ?? "" };
+      const row2 = { line: i + 1, address, words, comment: /;.*$/.exec(raw)?.[0] ?? "" };
       address += words.length;
-      return row;
+      return row2;
     });
   }
   function visibleRows(m, listing) {
@@ -1868,9 +1869,9 @@ footer { border-top: 1px solid var(--line); }
       this.edit = edit2;
       box.addEventListener("mousedown", (e) => e.preventDefault());
       box.addEventListener("click", (e) => {
-        const row = e.target.closest("[data-index]");
-        if (!row) return;
-        this.selected = Number(row.dataset.index);
+        const row2 = e.target.closest("[data-index]");
+        if (!row2) return;
+        this.selected = Number(row2.dataset.index);
         this.choose(false);
       });
       source2.addEventListener("blur", () => this.close());
@@ -1908,14 +1909,14 @@ footer { border-top: 1px solid var(--line); }
       const { source: source2 } = this;
       if (this.mode === "closed" || this.busy) return;
       if (source2.selectionEnd === this.caret && source2.selectionStart === this.caret && source2.value === this.value) return;
-      const { row, start } = this.current();
-      if (row !== this.row || source2.selectionStart !== source2.selectionEnd) {
+      const { row: row2, start } = this.current();
+      if (row2 !== this.row || source2.selectionStart !== source2.selectionEnd) {
         this.close();
         return;
       }
       if (this.mode === "list") {
         const before2 = this.suggestion;
-        const s = suggest(source2.value.split("\n"), row, source2.selectionEnd - start);
+        const s = suggest(source2.value.split("\n"), row2, source2.selectionEnd - start);
         const done = s?.items.length === 1 && s.items[0].text === source2.value.slice(start + s.from, start + s.to);
         if (s && s.from === before2.from && s.items.length && !done) {
           if (s.typed !== before2.typed) this.selected = 0;
@@ -2001,7 +2002,7 @@ footer { border-top: 1px solid var(--line); }
     }
     renderSelection() {
       const chosen = this.suggestion.items[this.selected];
-      for (const [i, row] of [...this.box.querySelectorAll('[role="option"]')].entries()) row.setAttribute("aria-selected", String(i === this.selected));
+      for (const [i, row2] of [...this.box.querySelectorAll('[role="option"]')].entries()) row2.setAttribute("aria-selected", String(i === this.selected));
       this.source.setAttribute("aria-activedescendant", `candidate-${this.selected}`);
       const notes = this.box.querySelector("#candidate-notes");
       if (notes) notes.innerHTML = notesHtml(operandNotes(ENTRIES.get(chosen.text)));
@@ -2009,11 +2010,11 @@ footer { border-top: 1px solid var(--line); }
     }
     revealSelected() {
       const list = this.box.querySelector("#candidates");
-      const row = list?.children[this.selected];
-      if (!list || !row) return;
-      const top = row.offsetTop - list.offsetTop;
+      const row2 = list?.children[this.selected];
+      if (!list || !row2) return;
+      const top = row2.offsetTop - list.offsetTop;
       if (top < list.scrollTop) list.scrollTop = top;
-      else if (top + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + row.offsetHeight - list.clientHeight;
+      else if (top + row2.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + row2.offsetHeight - list.clientHeight;
     }
     rowHeight() {
       return Number.parseFloat(getComputedStyle(this.source).lineHeight);
@@ -2246,6 +2247,32 @@ footer { border-top: 1px solid var(--line); }
     return { text: lines.join("\n"), caret: moved };
   }
 
+  // src/ui/to-dc.ts
+  var row = (label, code, operand = "") => `${label.padEnd(8)}${label.length === 8 ? " " : ""}${code.padEnd(6)}${operand}`.trimEnd();
+  function toDc({ name, origin, start, image }) {
+    const entry = start === origin ? "" : name === "BEGIN" ? "BEGIN2" : "BEGIN";
+    const lines = [row(name, "START", entry)];
+    const labelAt = (i) => entry && origin + i === start ? entry : "";
+    for (let i = 0; i < image.length; ) {
+      const label = labelAt(i);
+      const word = image[i];
+      if (word !== null) {
+        lines.push(row(label, "DC", `#${hex4(word)}`));
+        i++;
+        continue;
+      }
+      const from = i;
+      do
+        i++;
+      while (i < image.length && image[i] === null && !labelAt(i));
+      lines.push(row(label, "DS", String(i - from)));
+    }
+    if (labelAt(image.length)) lines.push(row(entry, "DS", "0"));
+    lines.push(row("", "END"));
+    return `${lines.join("\n")}
+`;
+  }
+
   // src/ui/main.ts
   function $(id) {
     return document.getElementById(id);
@@ -2357,6 +2384,7 @@ footer { border-top: 1px solid var(--line); }
     $("run").disabled = stuck;
     setLabel("run", running ? "停止" : "実行");
     $("reset").disabled = !init || editing;
+    $("to-dc").disabled = !program || editing;
     setLabel("assemble", !editing ? "ソースを直す" : isWords(source.value) ? "メモリに置く" : "アセンブル");
     $("assemble").querySelector("kbd").textContent = editing ? ASSEMBLE_KEY : "E";
     $("assemble").disabled = source.value.trim() === "";
@@ -2509,9 +2537,7 @@ footer { border-top: 1px solid var(--line); }
     }
     const text = decode(await file.arrayBuffer()).replace(/\r\n?/g, "\n");
     edit();
-    source.select();
-    if (!document.execCommand("insertText", false, text) || source.value !== text) source.value = text;
-    source.setSelectionRange(0, 0);
+    replaceAll(text, 0);
     source.scrollTop = 0;
     load();
   }
@@ -2533,11 +2559,16 @@ footer { border-top: 1px solid var(--line); }
     }
     source.setSelectionRange(start + caret, start + caret);
   }
+  function replaceAll(text, caret) {
+    const old = source.value;
+    const body = text.replace(/\n$/, "");
+    applyEdit(0, old, { from: 0, to: old.endsWith("\n") ? old.length - 1 : old.length, text: body, caret: Math.min(caret, body.length) });
+  }
   function tidySource() {
     const { text, caret } = tidy(source.value, source.selectionEnd);
     if (text === source.value) return;
     const { scrollTop, scrollLeft } = source;
-    applyEdit(0, source.value, { from: 0, to: source.value.length, text, caret });
+    replaceAll(text, caret);
     completion.close();
     source.scrollTop = scrollTop;
     source.scrollLeft = scrollLeft;
@@ -2585,6 +2616,14 @@ footer { border-top: 1px solid var(--line); }
   $("stage").onclick = () => step("stage");
   $("run").onclick = run;
   $("reset").onclick = () => boot(init);
+  $("to-dc").onclick = () => {
+    if (!program) return;
+    const text = toDc(program);
+    edit();
+    replaceAll(text, 0);
+    completion.close();
+    source.scrollTop = 0;
+  };
   $("input-form").onsubmit = (e) => {
     e.preventDefault();
     send($("input").value);
@@ -2616,7 +2655,7 @@ footer { border-top: 1px solid var(--line); }
     }
     theme.blur();
   };
-  var KEYS = { n: "step", s: "stage", r: "run", 0: "reset", e: "assemble" };
+  var KEYS = { n: "step", s: "stage", r: "run", 0: "reset", d: "to-dc", e: "assemble" };
   window.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229 || reference.open) return;
     if (e.key === "Escape") {
