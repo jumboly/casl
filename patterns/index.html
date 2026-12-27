@@ -1,0 +1,846 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C と CASL II の対応</title>
+<meta name="description" content="C の書き方と、対応する CASL II のソースを並べた一覧です。変数、if、配列、ポインタ、構造体、関数、文字列、再帰、関数ポインタ、ヒープ、マルチスレッドの考え方などが、CPU から見ると何をしているのかを確かめられます。">
+<style>
+:root { color-scheme: light; }
+body { margin: 0; background: #fbfaf5; color: #2b2a27; font: 16px/1.85 "Hiragino Sans", "Yu Gothic Medium", "Yu Gothic", Meiryo, system-ui, sans-serif; line-break: strict; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 24px 96px; }
+h1 { font-size: 1.6em; line-height: 1.4; margin: 0 0 .8em; }
+h2 { font-size: 1.2em; margin: 2.6em 0 .6em; }
+p, ul { max-width: 46em; margin: 0 0 1em; }
+a { color: #1f5f8b; }
+code, pre { font: .94em/1.6 ui-monospace, "SF Mono", Menlo, Consolas, "BIZ UDGothic", monospace; }
+pre { background: #f1eee4; padding: 14px 18px; overflow-x: auto; }
+.scroll { overflow-x: auto; margin: 0 0 1.4em; }
+table { border-collapse: collapse; font-size: .92em; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; border-bottom: 1px solid #d9d4c7; padding: 7px 18px 7px 0; min-width: 4.5em; }
+th { font-weight: normal; color: #69655c; white-space: nowrap; }
+td:first-child { white-space: nowrap; }
+nav a { margin-right: 1.2em; }
+h3 { font-size: 1.05em; margin: 0 0 .4em; }
+.pattern { border-top: 1px solid #d9d4c7; padding: 26px 0 14px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 0 0 1em; }
+.pair pre { margin: 0; font-size: 14px; }
+.pair p { margin: 0 0 .2em; color: #69655c; font-size: .9em; }
+.toc { column-width: 15em; }
+@media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body><main>
+<nav><a href="../">入口</a><a href="../reference/">リファレンス</a><a href="../patterns/">C と CASL II の対応</a></nav>
+<h1>C と CASL II の対応</h1>
+<p>C の書き方と、対応する CASL II のソースを並べた一覧です。変数、if、配列、ポインタ、構造体、関数、文字列、再帰、関数ポインタ、ヒープ、マルチスレッドの考え方などが、CPU から見ると何をしているのかを確かめられます。</p>
+<p>AI に読ませるときは、全部を 1 枚にまとめた <a href="../llms.txt">llms.txt</a> も使えます。</p>
+<h2>先に知っておくこと</h2>
+<ul><li>C の <code>int</code>、<code>char</code>、ポインタは、どれも 1 語（16 ビット）とみなす。番地も 1 語ごとに付くので、<code>int</code> の配列では添字をそのまま足せる。</li><li>引数は GR1、GR2、… の順に入れ、戻り値は GR0 に入れる。呼ばれた側はどのレジスタを書き換えてもよいことにし、呼ぶ側が、後で使う値を呼ぶ前に PUSH で取っておき、戻ったら POP で戻す。これは CPU の決まりではなく、この教材の約束事。</li><li><code>PUSH 0,GR1</code> で GR1 の値を積む（GR2〜GR7 も同じ形。GR0 はこの形では積めない）。<code>PUSH GR1</code> とは書けない。</li><li>SP は命令のオペランドに書けない。スタックの途中を直接読むことはできないので、番地で触るローカル変数は、別に用意した場所を GR7 などで指して使う。</li><li>GR0 は指標（x）に使えない。番地を入れるレジスタは GR1〜GR7 から選ぶ。</li><li>オペランドに式は書けない。<code>A+1</code> は誤り。A の番地を <code>LAD GR2,A</code> で入れ、<code>1,GR2</code> と書く。</li><li>掛け算と割り算の命令はない。2 倍、4 倍はシフト、それ以外は足し算の繰り返しなどで作る。</li><li>C# の class の代入は、番地を写すこと。C のポインタの代入（<code>p = &amp;a</code>）と同じ形で示せる。struct の代入は、中身を写すこと。</li><li>「以上」「以下」で飛ぶ命令はない。JPL は「より大きい」、JMI は「より小さい」なので、JZE と組み合わせる。</li><li>DC と DS は、最後の RET より後ろに置く。前に置くと、値が命令として実行される。</li><li>レジスタに定数を入れるのは <code>LAD GR1,5</code>。<code>LD GR1,5</code> は 5 番地の中身を読む。</li><li>DS で空けた場所の最初の値は 0 ではない。0 から始めるなら <code>DC 0</code> と書く。</li></ul>
+<h2>一覧</h2>
+<p>どのソースも、シミュレーターで実行し、C と同じ結果になることを確かめてあります。</p>
+<div class="scroll"><table><thead><tr><th>説明したいこと</th><th>お手本</th></tr></thead><tbody><tr><td>変数、代入、グローバル変数、static</td><td><a href="#c-variable">変数と代入</a>、<a href="#c-global-local">グローバル変数とローカル変数</a></td></tr>
+<tr><td>ローカル変数、変数の寿命、スコープ</td><td><a href="#c-global-local">グローバル変数とローカル変数</a>、<a href="#c-local">ローカル変数の置き場所</a>、<a href="#c-recursion">再帰</a></td></tr>
+<tr><td>関数の呼び出し、引数、戻り値</td><td><a href="#c-function">関数・引数・戻り値</a>、<a href="#c-call-nested">関数から関数を呼ぶ</a></td></tr>
+<tr><td>値渡し、参照渡し、C# の ref と out</td><td><a href="#c-swap">値渡しと番地渡し</a>、<a href="#c-struct-pointer">構造体のポインタを渡す</a></td></tr>
+<tr><td>再帰、スタックオーバーフロー</td><td><a href="#c-recursion">再帰</a>、<a href="#c-call-nested">関数から関数を呼ぶ</a></td></tr>
+<tr><td>配列、範囲外アクセス、2 次元配列</td><td><a href="#c-array">配列</a>、<a href="#c-array-2d">2 次元配列</a>、<a href="#c-pointer-walk">ポインタで配列をたどる</a></td></tr>
+<tr><td>ポインタ、NULL、ポインタのポインタ</td><td><a href="#c-pointer">ポインタ</a>、<a href="#c-pointer-walk">ポインタで配列をたどる</a>、<a href="#c-list">連結リスト</a></td></tr>
+<tr><td>構造体、入れ子の構造体、クラスのフィールド、共用体</td><td><a href="#c-struct">構造体</a>、<a href="#c-struct-pointer">構造体のポインタを渡す</a>、<a href="#c-struct-array">構造体の配列</a></td></tr>
+<tr><td>C# の struct と class の違い、浅いコピー</td><td><a href="#c-struct-copy">構造体の代入</a>、<a href="#c-pointer">ポインタ</a></td></tr>
+<tr><td>関数ポインタ、デリゲート、コールバック</td><td><a href="#c-function-pointer">関数ポインタ</a>、<a href="#c-closure">ラムダ・デリゲート・メソッド</a></td></tr>
+<tr><td>ラムダのキャプチャ、メソッドと this、仮想関数、インターフェース</td><td><a href="#c-closure">ラムダ・デリゲート・メソッド</a>、<a href="#c-function-pointer">関数ポインタ</a>、<a href="#c-struct">構造体</a></td></tr>
+<tr><td>文字列、終端の 0、エスケープシーケンス、文字コード</td><td><a href="#c-string">文字列</a>、<a href="#c-escape">エスケープシーケンス</a>、<a href="#c-string-copy">文字列のコピー</a>、<a href="#c-digit">文字と数</a></td></tr>
+<tr><td>if、switch、while、for、break、goto</td><td><a href="#c-if">if と else</a>、<a href="#c-switch">switch</a>、<a href="#c-while">while</a>、<a href="#c-array">配列</a></td></tr>
+<tr><td>型、キャスト、符号、オーバーフロー、enum、bool</td><td><a href="#c-signed">符号ありとなし</a>、<a href="#c-digit">文字と数</a>、<a href="#c-flags">ビット演算とフラグ</a></td></tr>
+<tr><td>ビット演算、シフト、掛け算</td><td><a href="#c-flags">ビット演算とフラグ</a>、<a href="#c-multiply">掛け算</a></td></tr>
+<tr><td>malloc、new、ヒープ、メモリリーク、解放後の利用、GC</td><td><a href="#c-heap">malloc とヒープ</a>、<a href="#c-list">連結リスト</a>、<a href="#c-local">ローカル変数の置き場所</a></td></tr>
+<tr><td>連結リスト、木、スタックやキューなどのデータ構造</td><td><a href="#c-list">連結リスト</a>、<a href="#c-struct">構造体</a>、<a href="#c-array">配列</a></td></tr>
+<tr><td>マルチスレッド、競合、ロック</td><td><a href="#c-thread-stack">マルチスレッドの模型（スタックは別、共有は 1 つ）</a>、<a href="#c-thread-race">マルチスレッドの模型（同時に足すと消える）</a>、<a href="#c-heap">malloc とヒープ</a></td></tr></tbody></table></div>
+<ul class="toc"><li><a href="#c-variable">変数と代入</a></li><li><a href="#c-pointer">ポインタ</a></li><li><a href="#c-if">if と else</a></li><li><a href="#c-switch">switch</a></li><li><a href="#c-while">while</a></li><li><a href="#c-array">配列</a></li><li><a href="#c-array-2d">2 次元配列</a></li><li><a href="#c-pointer-walk">ポインタで配列をたどる</a></li><li><a href="#c-struct">構造体</a></li><li><a href="#c-struct-pointer">構造体のポインタを渡す</a></li><li><a href="#c-struct-copy">構造体の代入</a></li><li><a href="#c-struct-array">構造体の配列</a></li><li><a href="#c-list">連結リスト</a></li><li><a href="#c-function">関数・引数・戻り値</a></li><li><a href="#c-global-local">グローバル変数とローカル変数</a></li><li><a href="#c-call-nested">関数から関数を呼ぶ</a></li><li><a href="#c-swap">値渡しと番地渡し</a></li><li><a href="#c-recursion">再帰</a></li><li><a href="#c-local">ローカル変数の置き場所</a></li><li><a href="#c-function-pointer">関数ポインタ</a></li><li><a href="#c-string">文字列</a></li><li><a href="#c-escape">エスケープシーケンス</a></li><li><a href="#c-string-copy">文字列のコピー</a></li><li><a href="#c-digit">文字と数</a></li><li><a href="#c-signed">符号ありとなし</a></li><li><a href="#c-multiply">掛け算</a></li><li><a href="#c-flags">ビット演算とフラグ</a></li><li><a href="#c-heap">malloc とヒープ</a></li><li><a href="#c-closure">ラムダ・デリゲート・メソッド</a></li><li><a href="#c-thread-stack">マルチスレッドの模型（スタックは別、共有は 1 つ）</a></li><li><a href="#c-thread-race">マルチスレッドの模型（同時に足すと消える）</a></li></ul>
+<section class="pattern" id="c-variable"><h3>変数と代入: c = a + b</h3>
+<div class="pair"><div><p>C</p><pre>int a = 3, b = 5, c;
+
+int main(void) {
+    c = a + b;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR1,A           ; a を読む
+        ADDA  GR1,B           ; b を足す
+        ST    GR1,C           ; c に書く
+        RET
+A       DC    3
+B       DC    5
+C       DS    1
+        END</pre></div></div>
+<ul><li>原理: 変数は、メモリのマス 1 つに付けた名前。名前は番地に置き換わり、機械語には残らない。</li><li>見る所: LD GR1,A の 2 語目に、A の番地が入っている。</li></ul></section>
+<section class="pattern" id="c-pointer"><h3>ポインタ: *p = *p + 1</h3>
+<div class="pair"><div><p>C</p><pre>int x = 41;
+int *p = &amp;x;
+
+int main(void) {
+    *p = *p + 1;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR2,P           ; p の値。x の番地が入っている
+        LD    GR1,0,GR2       ; *p を読む
+        ADDA  GR1,=1
+        ST    GR1,0,GR2       ; *p に書く
+        RET
+X       DC    41
+P       DC    X               ; &amp;x
+        END</pre></div></div>
+<ul><li>原理: ポインタは、番地を値として入れたふつうの変数。* は、その値を番地として使ってメモリを読み書きすること。</li><li>約束事: COMET II には「番地の入った所をたどる」専用の書き方がない。番地をレジスタに入れ、0,GR2 のように指標として使う。</li><li>見る所: GR2 の値と、メモリの X の番地が同じになる。</li></ul></section>
+<section class="pattern" id="c-if"><h3>if と else: 大きい方を選ぶ</h3>
+<div class="pair"><div><p>C</p><pre>int a = 7, b = 4, m;
+
+int main(void) {
+    if (a &gt; b) m = a;
+    else       m = b;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR1,A
+        CPA   GR1,B           ; a と b を比べる
+        JPL   THEN            ; a &gt; b なら飛ぶ
+        LD    GR2,B           ; else の側
+        ST    GR2,M
+        JUMP  FI
+THEN    ST    GR1,M
+FI      RET
+A       DC    7
+B       DC    4
+M       DS    1
+        END</pre></div></div>
+<ul><li>原理: if という命令はない。比べて印を付け、印を見て、次に実行する番地を変えるだけ。</li><li>約束事: CPA は結果を FR に残し、JPL は SF=0 かつ ZF=0 のときに飛ぶ。</li><li>見る所: CPA で FR が、JPL で PR が変わる。A と B を入れ替えると、通る道が変わる。</li></ul></section>
+<section class="pattern" id="c-switch"><h3>switch: 飛び先の表を使う</h3>
+<div class="pair"><div><p>C</p><pre>int x = 2, r;
+
+int main(void) {
+    switch (x) {
+    case 0:  r = 10; break;
+    case 1:  r = 20; break;
+    case 2:  r = 30; break;
+    default: r = -1;
+    }
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR1,X
+        CPL   GR1,=2          ; 符号なしで比べると、負の数も大きい数になる
+        JPL   DEF             ; 表の外なら default
+        LD    GR2,TABLE,GR1   ; 表の x 番目から、飛び先の番地を読む
+        JUMP  0,GR2
+CASE0   LAD   GR0,10
+        JUMP  FIN             ; break
+CASE1   LAD   GR0,20
+        JUMP  FIN
+CASE2   LAD   GR0,30
+        JUMP  FIN
+DEF     LAD   GR0,-1
+FIN     ST    GR0,R
+        RET
+X       DC    2
+R       DS    1
+TABLE   DC    CASE0,CASE1,CASE2
+        END</pre></div></div>
+<ul><li>原理: 飛び先の番地も、ふつうの値としてメモリに置ける。break は「終わりへ飛ぶ」こと。書かなければ、次の case にそのまま進む。</li><li>約束事: switch を表にするか、比較の繰り返しにするかは、コンパイラが選ぶ。</li><li>見る所: TABLE のマスに、CASE0、CASE1、CASE2 の番地が入っている。</li></ul></section>
+<section class="pattern" id="c-while"><h3>while: 1 から 5 まで足す</h3>
+<div class="pair"><div><p>C</p><pre>int i = 1, sum = 0;
+
+int main(void) {
+    while (i &lt;= 5) {
+        sum = sum + i;
+        i = i + 1;
+    }
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR1,I
+        LD    GR0,SUM
+LOOP    CPA   GR1,=5
+        JPL   DONE            ; i &gt; 5 なら抜ける
+        ADDA  GR0,GR1
+        LAD   GR1,1,GR1       ; i = i + 1
+        JUMP  LOOP
+DONE    ST    GR1,I
+        ST    GR0,SUM
+        RET
+I       DC    1
+SUM     DC    0
+        END</pre></div></div>
+<ul><li>原理: 繰り返しは、前の番地へ戻る分岐。if と同じ部品でできている。</li><li>見る所: JUMP LOOP のたびに PR が小さい番地へ戻る。</li></ul></section>
+<section class="pattern" id="c-array"><h3>配列: a[i] の合計</h3>
+<div class="pair"><div><p>C</p><pre>int a[4] = {10, 20, -5, 7};
+int total;
+
+int main(void) {
+    int i, t = 0;
+    for (i = 0; i &lt; 4; i++) t = t + a[i];
+    total = t;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR0,0           ; t = 0
+        LAD   GR1,0           ; i = 0
+LOOP    CPA   GR1,=4
+        JPL   DONE
+        JZE   DONE            ; i &gt;= 4 なら抜ける
+        ADDA  GR0,A,GR1       ; a[i] は、A の番地 + i
+        LAD   GR1,1,GR1
+        JUMP  LOOP
+DONE    ST    GR0,TOTAL
+        RET
+A       DC    10,20,-5,7
+TOTAL   DS    1
+        END</pre></div></div>
+<ul><li>原理: 配列は、続いて並んだマス。a[i] は、先頭の番地に i を足した番地のこと。長さはどこにも記録されていない。</li><li>約束事: 1 マスが 1 語なので、int の配列では i をそのまま足せる。バイト単位の機械では i に要素の大きさを掛ける。</li><li>見る所: ADDA GR0,A,GR1 で足される番地が、1 回ごとに 1 ずつ進む。</li></ul></section>
+<section class="pattern" id="c-array-2d"><h3>2 次元配列: a[i][j] を読む</h3>
+<div class="pair"><div><p>C</p><pre>int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+int i = 1, j = 2, r;
+
+int main(void) {
+    r = a[i][j];
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR1,I
+        LD    GR2,GR1
+        SLL   GR2,1           ; i * 2
+        ADDA  GR2,GR1         ; i * 3（1 行が 3 語）
+        ADDA  GR2,J           ; i * 3 + j
+        LD    GR0,A,GR2
+        ST    GR0,R
+        RET
+A       DC    1,2,3
+        DC    4,5,6
+I       DC    1
+J       DC    2
+R       DS    1
+        END</pre></div></div>
+<ul><li>原理: メモリは 1 列しかない。2 次元に見えるのは、番地を i × 1 行の長さ + j で計算しているから。</li><li>見る所: A から 6 マスが、行の切れ目なく並んでいる。</li></ul></section>
+<section class="pattern" id="c-pointer-walk"><h3>ポインタで配列をたどる: p++ と *p</h3>
+<div class="pair"><div><p>C</p><pre>int a[4] = {10, 20, -5, 7};
+int total;
+
+int main(void) {
+    int *p = a;
+    int *end = a + 4;
+    int t = 0;
+    while (p != end) {
+        t = t + *p;
+        p++;
+    }
+    total = t;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR0,0
+        LAD   GR1,A           ; p = a
+        LAD   GR2,4,GR1       ; end = a + 4
+LOOP    CPL   GR1,GR2
+        JZE   DONE
+        ADDA  GR0,0,GR1       ; *p
+        LAD   GR1,1,GR1       ; p++
+        JUMP  LOOP
+DONE    ST    GR0,TOTAL
+        RET
+A       DC    10,20,-5,7
+TOTAL   DS    1
+        END</pre></div></div>
+<ul><li>原理: 配列の名前は先頭の番地。p++ は、番地に 1 要素ぶんを足すこと。</li><li>約束事: 番地は負にならないので、比べるときは符号なしの CPL を使う。</li><li>見る所: GR1 が番地そのもので、A の番地から 1 ずつ増える。</li></ul></section>
+<section class="pattern" id="c-struct"><h3>構造体: p.x と p.y</h3>
+<div class="pair"><div><p>C</p><pre>struct point { int x; int y; };
+struct point p = {3, 4};
+int s;
+
+int main(void) {
+    p.y = 10;
+    s = p.x + p.y;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR2,P           ; p の先頭の番地
+        LAD   GR1,10
+        ST    GR1,1,GR2       ; p.y は、先頭 + 1
+        LD    GR0,0,GR2       ; p.x は、先頭 + 0
+        ADDA  GR0,1,GR2
+        ST    GR0,S
+        RET
+P       DC    3,4             ; x と y が続けて並ぶ
+S       DS    1
+        END</pre></div></div>
+<ul><li>原理: 構造体は、続いて並んだマス。メンバーの名前は「先頭から何番目か」という数に置き換わり、機械語には残らない。</li><li>約束事: ここでは int が 1 語なので、x は +0、y は +1。実際の C では大きさや詰め物によって、ずれる数が変わる。</li><li>見る所: P の番地から 2 マスを見る。配列 int p[2] と見分けがつかない。</li></ul></section>
+<section class="pattern" id="c-struct-pointer"><h3>構造体のポインタを渡す: q-&gt;x</h3>
+<div class="pair"><div><p>C</p><pre>struct point { int x; int y; };
+struct point p = {3, 4};
+
+void move(struct point *q) {
+    q-&gt;x = q-&gt;x + 10;
+    q-&gt;y = q-&gt;y + 20;
+}
+
+int main(void) {
+    move(&amp;p);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,P           ; &amp;p を渡す
+        CALL  MOVE
+        RET
+MOVE    LD    GR0,0,GR1       ; q-&gt;x
+        ADDA  GR0,=10
+        ST    GR0,0,GR1
+        LD    GR0,1,GR1       ; q-&gt;y
+        ADDA  GR0,=20
+        ST    GR0,1,GR1
+        RET
+P       DC    3,4
+        END</pre></div></div>
+<ul><li>原理: 渡しているのは番地 1 つだけ。中身は写されないので、呼ばれた側の書き込みが、呼んだ側の p に届く。</li><li>約束事: 引数を GR1 で渡すのは、この教材の決めごと。</li><li>見る所: CALL の前の GR1 が、P の番地になっている。</li></ul></section>
+<section class="pattern" id="c-struct-copy"><h3>構造体の代入: b = a は中身を写す</h3>
+<div class="pair"><div><p>C</p><pre>struct point { int x; int y; };
+struct point a = {3, 4};
+struct point b;
+
+int main(void) {
+    b = a;
+    b.x = 9;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR2,A
+        LAD   GR3,B
+        LD    GR1,0,GR2       ; b = a は、マスの数だけ写す
+        ST    GR1,0,GR3
+        LD    GR1,1,GR2
+        ST    GR1,1,GR3
+        LAD   GR1,9
+        ST    GR1,0,GR3       ; b.x = 9
+        RET
+A       DC    3,4
+B       DS    2
+        END</pre></div></div>
+<ul><li>原理: 構造体の代入は、マスの数だけ読み書きを繰り返すこと。写した後は別の場所なので、b を変えても a は変わらない。C# の struct と class の代入の違いも、中身を写すか番地を写すかの違い。</li><li>見る所: 最後に B の先頭だけが 9 になり、A は 3 のまま残る。</li></ul></section>
+<section class="pattern" id="c-struct-array"><h3>構造体の配列: items[i].price の合計</h3>
+<div class="pair"><div><p>C</p><pre>struct item { int id; int price; };
+struct item items[3] = {{1, 100}, {2, 250}, {3, 80}};
+int total;
+
+int main(void) {
+    int i, t = 0;
+    for (i = 0; i &lt; 3; i++) t = t + items[i].price;
+    total = t;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR0,0
+        LAD   GR1,0           ; i = 0
+LOOP    CPA   GR1,=3
+        JPL   DONE
+        JZE   DONE
+        LD    GR2,GR1
+        SLL   GR2,1           ; i * 2（1 件が 2 語）
+        LAD   GR2,ITEMS,GR2   ; &amp;items[i]
+        ADDA  GR0,1,GR2       ; price は +1
+        LAD   GR1,1,GR1
+        JUMP  LOOP
+DONE    ST    GR0,TOTAL
+        RET
+ITEMS   DC    1,100
+        DC    2,250
+        DC    3,80
+TOTAL   DS    1
+        END</pre></div></div>
+<ul><li>原理: 番地 = 先頭 + i × 1 件の大きさ + メンバーの位置。配列と構造体の計算を続けて行っているだけ。</li><li>約束事: COMET II には掛け算の命令がない。2 倍は左へ 1 ビットずらして作る。</li><li>見る所: GR2 が ITEMS の番地から 2 ずつ進む。</li></ul></section>
+<section class="pattern" id="c-list"><h3>連結リスト: p = p-&gt;next</h3>
+<div class="pair"><div><p>C</p><pre>struct node { int value; struct node *next; };
+struct node c = {30, 0};
+struct node b = {20, &amp;c};
+struct node a = {10, &amp;b};
+int total;
+
+int main(void) {
+    struct node *p;
+    int t = 0;
+    for (p = &amp;a; p != 0; p = p-&gt;next) t = t + p-&gt;value;
+    total = t;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR0,0
+        LAD   GR1,A           ; p = &amp;a
+LOOP    CPL   GR1,=0          ; NULL か
+        JZE   DONE
+        ADDA  GR0,0,GR1       ; p-&gt;value
+        LD    GR1,1,GR1       ; p = p-&gt;next
+        JUMP  LOOP
+DONE    ST    GR0,TOTAL
+        RET
+A       DC    10,B
+B       DC    20,C
+C       DC    30,0
+TOTAL   DS    1
+        END</pre></div></div>
+<ul><li>原理: 「次」とは、次の番地が入ったマスのこと。つながりは絵ではなく、値として入っている。</li><li>約束事: 0 を「どこも指さない」と読むのは約束事。0 番地というマスは実際にある。</li><li>見る所: LD GR1,1,GR1 のたびに、GR1 が次の要素の番地になり、最後に 0 になる。</li></ul></section>
+<section class="pattern" id="c-function"><h3>関数・引数・戻り値: r = add(3, 5)</h3>
+<div class="pair"><div><p>C</p><pre>int r;
+
+int add(int x, int y) {
+    return x + y;
+}
+
+int main(void) {
+    r = add(3, 5);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,3           ; 1 つ目の引数
+        LAD   GR2,5           ; 2 つ目の引数
+        CALL  ADD
+        ST    GR0,R           ; 戻り値
+        RET
+ADD     LD    GR0,GR1
+        ADDA  GR0,GR2
+        RET
+R       DS    1
+        END</pre></div></div>
+<ul><li>原理: 関数は、命令の並びの先頭の番地。CALL は、戻る番地をスタックに積んでから飛ぶ。RET は、それを取り出して戻る。</li><li>約束事: 引数を GR1、GR2、戻り値を GR0 に置くのは、この教材の決めごと。CPU は引数というものを知らない。</li><li>見る所: CALL でスタックに積まれる値が、次の命令 ST の番地になっている。</li></ul></section>
+<section class="pattern" id="c-global-local"><h3>グローバル変数とローカル変数: total と twice</h3>
+<div class="pair"><div><p>C</p><pre>int total = 0;
+int r;
+
+int add_up(int n) {
+    int twice = n + n;
+    total = total + twice;
+    return twice;
+}
+
+int main(void) {
+    r = add_up(3);
+    r = add_up(4);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,3
+        CALL  ADDUP
+        ST    GR0,R
+        LAD   GR1,4
+        CALL  ADDUP
+        ST    GR0,R
+        RET
+ADDUP   LD    GR0,GR1         ; twice はレジスタに置く
+        ADDA  GR0,GR1
+        LD    GR2,TOTAL       ; total はいつも同じ番地
+        ADDA  GR2,GR0
+        ST    GR2,TOTAL
+        RET
+TOTAL   DC    0
+R       DS    1
+        END</pre></div></div>
+<ul><li>原理: グローバル変数は、番地が 1 つに決まっていて、いつもそこにある。ローカル変数は、呼ばれている間だけレジスタやスタックに置かれ、終わると同じ場所が別の用途に使われる。</li><li>約束事: 小さなローカル変数はレジスタに置き、足りないときや配列のときはメモリに置く。C の static を付けたローカル変数は、置き場所としてはグローバル変数と同じ。</li><li>見る所: TOTAL のマスは、2 回の呼び出しをまたいで 6、14 と増える。twice の GR0 は、呼ぶたびに上書きされる。</li></ul></section>
+<section class="pattern" id="c-call-nested"><h3>関数から関数を呼ぶ: f の中で dbl を呼ぶ</h3>
+<div class="pair"><div><p>C</p><pre>int r;
+
+int dbl(int x) {
+    return x + x;
+}
+
+int f(int x) {
+    return dbl(x + 1) + x;
+}
+
+int main(void) {
+    r = f(5);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,5
+        CALL  F
+        ST    GR0,R
+        RET
+F       PUSH  0,GR1           ; x を取っておく
+        LAD   GR1,1,GR1       ; dbl に渡す x + 1
+        CALL  DBL
+        POP   GR1             ; x に戻す
+        ADDA  GR0,GR1
+        RET
+DBL     LD    GR0,GR1
+        ADDA  GR0,GR1
+        RET
+R       DS    1
+        END</pre></div></div>
+<ul><li>原理: 戻る番地はスタックに積まれるので、何段呼んでも、最後に呼んだ所から順に戻れる。レジスタは全員で共用なので、後で使う値は、呼ぶ前に取っておく。</li><li>約束事: どちらがレジスタを取っておくかは約束事。ここでは、呼ぶ側の F が取っておく。</li><li>見る所: DBL の中で止めると、スタックに、F へ戻る番地、x、MAIN へ戻る番地が並んでいる。</li></ul></section>
+<section class="pattern" id="c-swap"><h3>値渡しと番地渡し: swap(&amp;a, &amp;b)</h3>
+<div class="pair"><div><p>C</p><pre>int a = 3, b = 5;
+
+void swap(int *p, int *q) {
+    int t = *p;
+    *p = *q;
+    *q = t;
+}
+
+int main(void) {
+    swap(&amp;a, &amp;b);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,A           ; &amp;a
+        LAD   GR2,B           ; &amp;b
+        CALL  SWAP
+        RET
+SWAP    LD    GR3,0,GR1       ; t = *p
+        LD    GR4,0,GR2
+        ST    GR4,0,GR1       ; *p = *q
+        ST    GR3,0,GR2       ; *q = t
+        RET
+A       DC    3
+B       DC    5
+        END</pre></div></div>
+<ul><li>原理: 渡しているのは、どちらの場合もレジスタの値。値が番地なら、呼ばれた側がその場所に書ける。C++ の参照や C# の ref も、中では番地を渡している。</li><li>見る所: LAD を LD に変えると、GR1 に入るのは番地ではなく 3 になる。</li></ul></section>
+<section class="pattern" id="c-recursion"><h3>再帰: sum(n) = n + sum(n - 1)</h3>
+<div class="pair"><div><p>C</p><pre>int r;
+
+int sum(int n) {
+    if (n == 0) return 0;
+    return n + sum(n - 1);
+}
+
+int main(void) {
+    r = sum(4);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,4
+        CALL  SUM
+        ST    GR0,R
+        RET
+SUM     CPA   GR1,=0
+        JZE   BASE
+        PUSH  0,GR1           ; この回の n を取っておく
+        LAD   GR1,-1,GR1
+        CALL  SUM
+        POP   GR1             ; この回の n に戻す
+        ADDA  GR0,GR1
+        RET
+BASE    LAD   GR0,0
+        RET
+R       DS    1
+        END</pre></div></div>
+<ul><li>原理: 自分を呼ぶための仕組みはない。ふつうの CALL と同じで、戻る番地と取っておく値が、回数の分だけスタックに積まれる。</li><li>見る所: スタックに、n と戻り番地が交互に並ぶ。</li></ul></section>
+<section class="pattern" id="c-local"><h3>ローカル変数の置き場所: 関数の中の配列 t[2]</h3>
+<div class="pair"><div><p>C</p><pre>int r;
+
+int f(int n) {
+    int t[2];
+    t[0] = n;
+    t[1] = n + 1;
+    return t[0] + t[1];
+}
+
+int main(void) {
+    r = f(5);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR7,BOTTOM      ; 置き場所の端
+        LAD   GR1,5
+        CALL  F
+        ST    GR0,R
+        RET
+F       LAD   GR7,-2,GR7      ; t の 2 語を確保する
+        ST    GR1,0,GR7       ; t[0] = n
+        LAD   GR2,1,GR1
+        ST    GR2,1,GR7       ; t[1] = n + 1
+        LD    GR0,0,GR7
+        ADDA  GR0,1,GR7
+        LAD   GR7,2,GR7       ; 返す。値は消えない
+        RET
+R       DS    1
+AREA    DS    16
+BOTTOM  DS    0
+        END</pre></div></div>
+<ul><li>原理: ローカル変数は、呼ばれたときに番地を決める場所。確保も解放も、番地を足し引きするだけ。解放しても値は残るので、その番地を返すと後で壊れる。</li><li>約束事: COMET II では SP を指標に使えないので、別の場所を用意し、GR7 をその目印にしている。多くの本物の CPU では、同じことを SP を基準に行う。</li><li>見る所: GR7 が 2 減って、2 増える。RET の後も AREA の終わりに 5 と 6 が残る。</li></ul></section>
+<section class="pattern" id="c-function-pointer"><h3>関数ポインタ: f(5) の行き先を値で変える</h3>
+<div class="pair"><div><p>C</p><pre>int r1, r2;
+
+int dbl(int x)  { return x + x; }
+int add1(int x) { return x + 1; }
+
+int (*f)(int) = dbl;
+
+int main(void) {
+    r1 = f(5);
+    f = add1;
+    r2 = f(5);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,5
+        LD    GR2,F           ; f の値。関数の番地
+        CALL  0,GR2
+        ST    GR0,R1
+        LAD   GR2,ADD1        ; f = add1
+        ST    GR2,F
+        LAD   GR1,5
+        LD    GR2,F
+        CALL  0,GR2
+        ST    GR0,R2
+        RET
+DBL     LD    GR0,GR1
+        ADDA  GR0,GR1
+        RET
+ADD1    LAD   GR0,1,GR1
+        RET
+F       DC    DBL
+R1      DS    1
+R2      DS    1
+        END</pre></div></div>
+<ul><li>原理: 関数ポインタは、命令の並びの先頭の番地を入れた変数。C# のデリゲートも、呼ぶ相手の番地を値として持つことから始まる。</li><li>見る所: F のマスの値が、DBL の番地から ADD1 の番地に変わる。</li></ul></section>
+<section class="pattern" id="c-string"><h3>文字列: 終わりの 0 まで数える</h3>
+<div class="pair"><div><p>C</p><pre>char s[] = &quot;HELLO&quot;;
+int n;
+
+int main(void) {
+    int i = 0;
+    while (s[i] != 0) i++;
+    n = i;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,0           ; i = 0
+LOOP    LD    GR2,S,GR1       ; s[i]
+        JZE   DONE            ; 0 なら終わり
+        LAD   GR1,1,GR1
+        JUMP  LOOP
+DONE    ST    GR1,N
+        RET
+S       DC    'HELLO',0       ; 終わりの 0 は自分で置く
+N       DS    1
+        END</pre></div></div>
+<ul><li>原理: 文字列は、文字の番号が並んだ配列。長さは記録されておらず、終わりの印まで読んで数える。</li><li>約束事: CASL II では 1 文字が 1 語。終わりに 0 を置くのは C の約束事で、DC は 0 を足さない。</li><li>見る所: S のマスが 0048、0045、004C、… と、文字ではなく番号になっている。</li></ul></section>
+<section class="pattern" id="c-escape"><h3>エスケープシーケンス: &quot;A\tB\n&quot; は何文字か</h3>
+<div class="pair"><div><p>C</p><pre>char s[] = &quot;A\tB\n&quot;;
+int n;
+
+int main(void) {
+    int i = 0;
+    while (s[i] != 0) i++;
+    n = i;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,0
+LOOP    LD    GR2,S,GR1
+        JZE   DONE
+        LAD   GR1,1,GR1
+        JUMP  LOOP
+DONE    ST    GR1,N
+        RET
+S       DC    'A',9,'B',10,0  ; タブは 9、改行は 10
+N       DS    1
+        END</pre></div></div>
+<ul><li>原理: \n は、ソースの上でだけ 2 文字。コンパイラが 10 という番号 1 つに置き換えるので、メモリに \ や n は残らない。改行して見えるのは、画面の側が 10 を「次の行へ」と読むから。</li><li>約束事: CASL II の文字列には \n のような書き方がないので、番号をそのまま DC に並べる。よく使う番号は、\0 が 0、\t が 9、\n が 10、\r が 13、\&quot; が 34、\\ が 92。</li><li>見る所: S から 5 マスが 0041、0009、0042、000A、0000 になっている。</li></ul></section>
+<section class="pattern" id="c-string-copy"><h3>文字列のコピー: *q = *p を 0 まで繰り返す</h3>
+<div class="pair"><div><p>C</p><pre>char s[] = &quot;HI&quot;;
+char d[3];
+
+int main(void) {
+    char *p = s;
+    char *q = d;
+    while ((*q = *p) != 0) {
+        p++;
+        q++;
+    }
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,S           ; p = s
+        LAD   GR2,D           ; q = d
+LOOP    LD    GR0,0,GR1       ; *p。0 なら ZF が 1 になる
+        ST    GR0,0,GR2       ; *q に書く。FR は変わらない
+        JZE   DONE
+        LAD   GR1,1,GR1
+        LAD   GR2,1,GR2
+        JUMP  LOOP
+DONE    RET
+S       DC    'HI',0
+D       DS    3
+        END</pre></div></div>
+<ul><li>原理: d = s と書いても写らないのは、文字列が 1 つの値ではなく、並んだマスだから。1 マスずつ写すしかない。写す先が短くても誰も止めず、隣のマスを壊す。</li><li>見る所: D の 3 マスが、前から順に埋まる。最後の 0 も写される。</li></ul></section>
+<section class="pattern" id="c-digit"><h3>文字と数: '7' を 7 にする</h3>
+<div class="pair"><div><p>C</p><pre>char c = '7';
+int n;
+
+int main(void) {
+    n = c - '0';
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR1,C
+        SUBA  GR1,='0'        ; '0' の番号 48 を引く
+        ST    GR1,N
+        RET
+C       DC    '7'
+N       DS    1
+        END</pre></div></div>
+<ul><li>原理: '7' は文字の番号で、55。数の 7 とは別の値。番号が '0' から '9' まで続いているので、引き算で数になる。</li><li>見る所: C のマスは 0037、N のマスは 0007。</li></ul></section>
+<section class="pattern" id="c-signed"><h3>符号ありとなし: 同じ FFFF を 1 と比べる</h3>
+<div class="pair"><div><p>C</p><pre>int a = -1;
+unsigned int b = 0xFFFF;
+int r1, r2;
+
+int main(void) {
+    r1 = a &lt; 1;
+    r2 = b &lt; 1;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR0,1
+        LD    GR1,A
+        CPA   GR1,=1          ; 符号ありとして比べる
+        JMI   SET1
+        LAD   GR0,0
+SET1    ST    GR0,R1
+        LAD   GR0,1
+        LD    GR1,B
+        CPL   GR1,=1          ; 符号なしとして比べる
+        JMI   SET2
+        LAD   GR0,0
+SET2    ST    GR0,R2
+        RET
+A       DC    -1
+B       DC    #FFFF
+R1      DS    1
+R2      DS    1
+        END</pre></div></div>
+<ul><li>原理: 型はメモリに残らない。A と B のマスはどちらも FFFF で、違うのは、比べるのに使う命令だけ。</li><li>見る所: A と B のマスが同じ値なのに、CPA と CPL で SF が違う。</li></ul></section>
+<section class="pattern" id="c-multiply"><h3>掛け算: r = a * b</h3>
+<div class="pair"><div><p>C</p><pre>int a = 6, b = 7, r;
+
+int main(void) {
+    r = a * b;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR1,A
+        LD    GR2,B
+        CALL  MUL
+        ST    GR0,R
+        RET
+MUL     LAD   GR0,0           ; GR0 = GR1 * GR2
+MLOOP   SRL   GR2,1           ; 一番右のビットが OF に出る
+        JOV   MADD
+        JUMP  MNEXT
+MADD    ADDL  GR0,GR1
+MNEXT   SLL   GR1,1
+        CPL   GR2,=0
+        JNZ   MLOOP
+        RET
+A       DC    6
+B       DC    7
+R       DS    1
+        END</pre></div></div>
+<ul><li>原理: 掛け算は、ずらすことと足すことで作れる。筆算を 2進で行うのと同じ。</li><li>約束事: COMET II には掛け算と割り算の命令がない。多くの本物の CPU にはある。</li><li>見る所: GR1 が 6、12、24 と 2 倍になり、GR2 のビットが 1 の回だけ GR0 に足される。</li></ul></section>
+<section class="pattern" id="c-flags"><h3>ビット演算とフラグ: flags | 4 と flags &amp; 4</h3>
+<div class="pair"><div><p>C</p><pre>int flags = 0;
+int has;
+
+int main(void) {
+    flags = flags | 4;
+    flags = flags | 1;
+    has = (flags &amp; 4) != 0;
+    flags = flags &amp; ~1;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR1,FLAGS
+        OR    GR1,=4          ; 立てる
+        OR    GR1,=1
+        LAD   GR0,0
+        LD    GR2,GR1
+        AND   GR2,=4          ; 調べる
+        JZE   SKIP
+        LAD   GR0,1
+SKIP    ST    GR0,HAS
+        AND   GR1,=#FFFE      ; 下ろす
+        ST    GR1,FLAGS
+        RET
+FLAGS   DC    0
+HAS     DS    1
+        END</pre></div></div>
+<ul><li>原理: 1 つのマスの 16 ビットを、16 個の「はい・いいえ」として使っている。OR で立て、AND で調べ、反転した値との AND で下ろす。</li><li>見る所: GR1 の 2進の列で、右から 3 番目と 1 番目が変わる。</li></ul></section>
+<section class="pattern" id="c-heap"><h3>malloc とヒープ: 空いている所から切り出す</h3>
+<div class="pair"><div><p>C</p><pre>int heap[3];
+int used = 0;
+
+int *alloc(int n) {
+    int *p = heap + used;
+    used = used + n;
+    return p;
+}
+
+int main(void) {
+    int *p = alloc(2);
+    int *q = alloc(1);
+    p[0] = 5;
+    p[1] = 6;
+    q[0] = 7;
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,2
+        CALL  ALLOC
+        LD    GR2,GR0         ; p
+        LAD   GR1,1
+        CALL  ALLOC
+        LD    GR3,GR0         ; q
+        LAD   GR1,5
+        ST    GR1,0,GR2
+        LAD   GR1,6
+        ST    GR1,1,GR2
+        LAD   GR1,7
+        ST    GR1,0,GR3
+        RET
+ALLOC   LAD   GR0,HEAP        ; heap + used を返す
+        ADDL  GR0,USED
+        ADDL  GR1,USED        ; used を n だけ進める
+        ST    GR1,USED
+        RET
+USED    DC    0
+HEAP    DS    3
+        END</pre></div></div>
+<ul><li>原理: ヒープは特別なメモリではなく、「ここまで使った」を覚えておいて切り出すための場所。関数が終わっても、誰かが返すまで使用中のまま残る。malloc も new も、番地を返す関数。</li><li>約束事: これは返せない簡単な作り。本物の malloc は、返された場所を覚えて使い回し、足りなければ失敗を返す。</li><li>見る所: USED が 2、3 と進み、GR2 と GR3 に別々の番地が入る。</li></ul></section>
+<section class="pattern" id="c-closure"><h3>ラムダ・デリゲート・メソッド: 関数の番地と値を組にする</h3>
+<div class="pair"><div><p>C</p><pre>struct adder {
+    int (*fn)(struct adder *self, int x);
+    int n;
+};
+
+int add_n(struct adder *self, int x) {
+    return x + self-&gt;n;
+}
+
+struct adder add10 = {add_n, 10};
+int r;
+
+int main(void) {
+    r = add10.fn(&amp;add10, 5);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR1,ADD10       ; self
+        LAD   GR2,5           ; x
+        LD    GR3,0,GR1       ; self-&gt;fn
+        CALL  0,GR3
+        ST    GR0,R
+        RET
+ADDN    LD    GR0,GR2
+        ADDA  GR0,1,GR1       ; self-&gt;n
+        RET
+ADD10   DC    ADDN,10         ; 関数の番地と、覚えた値
+R       DS    1
+        END</pre></div></div>
+<ul><li>原理: 外の変数を覚えたラムダは、「関数の番地」と「覚えた値」の組。呼ぶときに、組の番地をこっそり 1 つ目の引数で渡している。オブジェクトのメソッドの this も同じ仕組み。</li><li>約束事: C# や C++ が作る実際の並びは、これより項目が多い。仮想関数では、関数の番地をまとめた表を別に置き、その表の番地を持つことが多い。</li><li>見る所: ADD10 の 1 マス目が ADDN の番地、2 マス目が 000A。</li></ul></section>
+<section class="pattern" id="c-thread-stack"><h3>マルチスレッドの模型（スタックは別、共有は 1 つ）: 同じ関数を、別のスタックで動かす</h3>
+<div class="pair"><div><p>C</p><pre>int shared = 0;
+int stack1[2];
+int stack2[2];
+
+void work(int *stack, int n) {
+    stack[0] = n;
+    stack[1] = n + n;
+    shared = shared + stack[1];
+}
+
+int main(void) {
+    work(stack1, 3);
+    work(stack2, 4);
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LAD   GR7,STACK1      ; スレッド 1 のスタック
+        LAD   GR1,3
+        CALL  WORK
+        LAD   GR7,STACK2      ; スレッド 2 のスタック
+        LAD   GR1,4
+        CALL  WORK
+        RET
+WORK    ST    GR1,0,GR7       ; ローカル変数は GR7 の指す所
+        ADDA  GR1,GR1
+        ST    GR1,1,GR7
+        LD    GR0,SHARED      ; 共有はいつも同じ番地
+        ADDA  GR0,GR1
+        ST    GR0,SHARED
+        RET
+SHARED  DC    0
+STACK1  DS    2
+STACK2  DS    2
+        END</pre></div></div>
+<ul><li>原理: 命令の並びは 1 つを共用し、レジスタの値とスタックだけがスレッドごとに分かれる。ローカル変数が混ざらないのは、基準の番地が違うから。グローバル変数とヒープは、番地が同じなので全員から見える。</li><li>約束事: COMET II にスレッドはないので、順番に呼ぶ模型で示している。本物では OS が、レジスタの値を入れ替えて切り替える。スタックが分かれているのは置き場所の話で、番地を知れば、ほかのスレッドのスタックも読める。</li><li>見る所: 同じ ST GR1,0,GR7 が、1 回目は STACK1 に、2 回目は STACK2 に書く。</li></ul></section>
+<section class="pattern" id="c-thread-race"><h3>マルチスレッドの模型（同時に足すと消える）: total++ が 2 回で 1 しか増えない</h3>
+<div class="pair"><div><p>C</p><pre>int total = 0;
+
+int main(void) {
+    int a, b;
+    a = total;      /* スレッド 1 が読む */
+    b = total;      /* 切り替わって、スレッド 2 も読む */
+    a = a + 1;
+    total = a;      /* スレッド 1 が書く */
+    b = b + 1;
+    total = b;      /* スレッド 2 が上書きする */
+}</pre></div><div><p>CASL II</p><pre>MAIN    START
+        LD    GR1,TOTAL       ; スレッド 1 が読む
+        LD    GR2,TOTAL       ; 切り替わって、スレッド 2 も読む
+        ADDA  GR1,=1
+        ST    GR1,TOTAL       ; スレッド 1 が書く
+        ADDA  GR2,=1
+        ST    GR2,TOTAL       ; スレッド 2 が上書きする
+        RET
+TOTAL   DC    0
+        END</pre></div></div>
+<ul><li>原理: total++ は 1 つの動作ではなく、読む・足す・書くの 3 つ。間に別のスレッドが入ると、古い値に足した結果で上書きし、1 回分が消える。ロックは、この 3 つの間に割り込ませないためのもの。</li><li>約束事: COMET II にスレッドはないので、割り込まれた順番に命令を並べた模型。GR1 をスレッド 1、GR2 をスレッド 2 のレジスタに見立てている。</li><li>見る所: 2 回目の ST の後も、TOTAL は 2 ではなく 1 のまま。</li></ul></section>
+</main></body>
+</html>

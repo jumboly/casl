@@ -4,15 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CASL II で見る、コンピューターの中身</title>
+<meta name="description" content="CASL II／COMET II の教材、シミュレーター、リファレンス。変数も型も関数も CPU の中には無いことを、小さなコンピューターを動かして確かめます。">
+<link rel="alternate" type="text/plain" href="llms.txt" title="AI に読ませるための全文">
 <style>
 :root { color-scheme: light; }
 body { margin: 0; background: #fbfaf5; color: #2b2a27; font: 17px/1.95 "Hiragino Sans", "Yu Gothic Medium", "Yu Gothic", Meiryo, system-ui, sans-serif; line-break: strict; }
 main { max-width: 43em; margin: 0 auto; padding: 56px 24px 96px; }
 h1 { font-size: 1.7em; line-height: 1.4; margin: 0 0 1em; }
 h2 { font-size: 1.2em; margin: 2.4em 0 .4em; }
+h3 { font-size: 1em; margin: 1.6em 0 .4em; }
 p { margin: 0 0 1em; }
 a { color: #1f5f8b; }
 small { color: #69655c; }
+pre { background: #f1eee4; padding: 14px 18px; margin: 0; font: 15px/1.8 inherit; font-family: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+button { font: inherit; font-size: .9em; color: #fff; background: #1f5f8b; border: 0; border-radius: 4px; padding: 4px 20px; margin: 10px 12px 0 0; cursor: pointer; }
 </style>
 </head>
 <body><main>
@@ -22,5 +27,37 @@ small { color: #69655c; }
 <p><a href="textbook/0-1.html">0-1　部品はこれだけ</a><br><small>続きは作成中です。</small></p>
 <h2>シミュレーター</h2>
 <p><a href="simulator/">CASL II／COMET II シミュレーター</a><br><small>ソースを貼り付けて、1 命令ずつ動かせます。画面の広いパソコン向けです。</small></p>
+<h2>リファレンス</h2>
+<p><a href="reference/">CASL II／COMET II リファレンス</a><br><small>命令の書き方、動き、命令コード、フラグの変わり方と、このシミュレーターの約束事です。</small></p>
+<p><a href="patterns/">C と CASL II の対応</a><br><small>変数、配列、ポインタ、構造体、関数、再帰、文字列、ヒープ、マルチスレッドの考え方などを、C と CASL II で並べた一覧です。</small></p>
+<h2>AI に相談する</h2>
+<p>ChatGPT などに次の文を貼り、最後の行を書き換えてください。</p>
+<h3>説明の材料を作ってもらう</h3>
+<pre>https://www.jumboly.jp/casl/llms.txt を読んでください。CASL II／COMET II の教材とシミュレーターの説明です。
+開けなければ https://www.jumboly.jp/casl/reference/ と https://www.jumboly.jp/casl/patterns/ を読んでください。どれも読めなければ、記憶で答えず、そう言ってください。
+私は 1on1 でプログラミングを教えています。読んだ文書の「説明の材料を頼まれたら」に沿って、C のサンプルと、対応する CASL II のソースまで出してください。
+
+説明したいこと: 構造体</pre>
+<p><button type="button">コピー</button><span role="status"></span></p>
+<p><small>「ローカル変数とグローバル変数の違い」「エスケープシーケンス」「マルチスレッドでスタックが分かれること」のように、自分の言葉で書けます。お手本にない題材でも構いません。</small></p>
+<h3>わからない所を聞く</h3>
+<pre>https://www.jumboly.jp/casl/llms.txt を読んでください。CASL II／COMET II の教材とシミュレーターの説明です。
+開けなければ https://www.jumboly.jp/casl/reference/ を読んでください。どれも読めなければ、記憶で答えず、そう言ってください。
+私はアセンブリは初めてです。答えを先に全部言わず、考え方から説明してください。
+
+質問: </pre>
+<p><button type="button">コピー</button><span role="status"></span></p>
+<p><small>AI はシミュレーターを動かせないので、出てきた CASL II は、シミュレーターに貼って確かめてください。うまく動かないときは、エラーの文やレジスタの値を AI に貼ると直しやすくなります。ページを開けない AI には、<a href="llms.txt">llms.txt</a> の中身を貼るか、ファイルとして渡してください。</small></p>
+<script>
+for (const button of document.querySelectorAll('button')) button.onclick = async () => {
+  const text = button.closest('p').previousElementSibling;
+  let done = false;
+  try { await navigator.clipboard.writeText(text.textContent); done = true; } catch {
+    getSelection().selectAllChildren(text);
+    done = document.execCommand('copy');
+  }
+  button.nextElementSibling.textContent = done ? 'コピーしました' : '選択しました。Ctrl+C（Mac は ⌘C）で写せます';
+};
+</script>
 </main></body>
 </html>

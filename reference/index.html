@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CASL II／COMET II リファレンス</title>
+<meta name="description" content="情報処理技術者試験の架空のコンピューター COMET II と、そのアセンブラ言語 CASL II のリファレンス。命令の書き方、動き、命令コード、フラグの変わり方と、このサイトのシミュレーターの約束事をまとめています。">
+<style>
+:root { color-scheme: light; }
+body { margin: 0; background: #fbfaf5; color: #2b2a27; font: 16px/1.85 "Hiragino Sans", "Yu Gothic Medium", "Yu Gothic", Meiryo, system-ui, sans-serif; line-break: strict; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 24px 96px; }
+h1 { font-size: 1.6em; line-height: 1.4; margin: 0 0 .8em; }
+h2 { font-size: 1.2em; margin: 2.6em 0 .6em; }
+p, ul { max-width: 46em; margin: 0 0 1em; }
+a { color: #1f5f8b; }
+code, pre { font: .94em/1.6 ui-monospace, "SF Mono", Menlo, Consolas, "BIZ UDGothic", monospace; }
+pre { background: #f1eee4; padding: 14px 18px; overflow-x: auto; }
+.scroll { overflow-x: auto; margin: 0 0 1.4em; }
+table { border-collapse: collapse; font-size: .92em; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; border-bottom: 1px solid #d9d4c7; padding: 7px 18px 7px 0; min-width: 4.5em; }
+th { font-weight: normal; color: #69655c; white-space: nowrap; }
+td:first-child { white-space: nowrap; }
+nav a { margin-right: 1.2em; }
+h3 { font-size: 1.05em; margin: 0 0 .4em; }
+.pattern { border-top: 1px solid #d9d4c7; padding: 26px 0 14px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 0 0 1em; }
+.pair pre { margin: 0; font-size: 14px; }
+.pair p { margin: 0 0 .2em; color: #69655c; font-size: .9em; }
+.toc { column-width: 15em; }
+@media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body><main>
+<nav><a href="../">入口</a><a href="../reference/">リファレンス</a><a href="../patterns/">C と CASL II の対応</a></nav>
+<h1>CASL II／COMET II リファレンス</h1>
+<p>情報処理技術者試験の架空のコンピューター COMET II と、そのアセンブラ言語 CASL II のリファレンス。命令の書き方、動き、命令コード、フラグの変わり方と、このサイトのシミュレーターの約束事をまとめています。</p>
+<p>AI に読ませるときは、全部を 1 枚にまとめた <a href="../llms.txt">llms.txt</a> も使えます。</p>
+<h2>COMET II の部品</h2>
+<p>1 語は 16 ビット。メモリは 65,536 語で、番地は <code>0000</code>〜<code>FFFF</code>。1 番地に 1 語が入る。値はビットの並びで、16進や 10進はその書き方の違い。</p>
+<div class="scroll"><table><thead><tr><th>名前</th><th>種類</th><th>説明</th></tr></thead><tbody><tr><td><code>PR</code></td><td>プログラムレジスタ（16ビット）</td><td>次に実行する命令の番地。命令を取り出すと次へ進み、分岐命令・CALL・RET が書き換える</td></tr>
+<tr><td><code>SP</code></td><td>スタックポインタ（16ビット）</td><td>スタックの一番上の番地。PUSH・CALL で 1 減り、POP・RET で 1 増える</td></tr>
+<tr><td><code>GR</code></td><td>汎用レジスタ（16ビット、GR0〜GR7 の 8 個）</td><td>計算、比較、値の置き場所に使う。GR1〜GR7 は、番地に足す指標としても使える。GR0 は使えない</td></tr>
+<tr><td><code>FR</code></td><td>フラグレジスタ（3ビット）</td><td>OF 結果が範囲に収まらなければ 1。シフトでは最後に押し出されたビット。SF 結果の一番左のビット。負なら 1。ZF 結果が 0 なら 1。JPL SF=0 かつ ZF=0 なら飛ぶ。JMI SF=1 なら飛ぶ。JNZ ZF=0 なら飛ぶ。JZE ZF=1 なら飛ぶ。JOV OF=1 なら飛ぶ</td></tr></tbody></table></div>
+<p>同じ 16 ビットを、符号なしなら 0〜65535、符号付き（2 の補数）なら -32768〜32767 と読む。例: <code>FFFF</code> は 65535 とも -1 とも読める。</p>
+<h2>ソースの書き方</h2>
+<p>1 行に 1 命令。ラベル、命令、オペランド、コメントの順に、半角の空白で区切って書く。</p>
+<ul><li>ラベルは行の先頭から書く。英大文字で始まる、英大文字と数字の 8 文字以内。<code>GR0</code>〜<code>GR7</code> は使えない。ラベルがなければ、行の先頭を空白にする。</li><li>命令、ラベル、レジスタ、16進は大文字で書く。</li><li>オペランドの途中に空白を入れない。<code>GR1, A</code> は誤りで、<code>GR1,A</code> と書く。</li><li><code>;</code> から行の終わりまではコメント。</li><li>ラベルだけの行は書けない。番地に名前だけを付けるなら <code>DS 0</code> を使う。</li><li>プログラムは、ラベルの付いた <code>START</code> で始まり、<code>END</code> で終わる。</li><li>10進は <code>100</code> や <code>-5</code>、16進は <code>#00FF</code>（必ず 4 桁）、文字列は <code>'ABC'</code>。文字列の中の <code>'</code> は 2 つ続けて書く。</li><li><code>=5</code> や <code>=#00FF</code> のように書くと、その値を <code>END</code> の直前に置き、その番地を使う。複数あれば、書いた順に並ぶ。</li><li>命令と同じ名前（<code>PUSH</code> など）もラベルに使えるが、紛らわしいので避ける。</li></ul>
+<p>書き方の記号:</p>
+<div class="scroll"><table><thead><tr><th>記号</th><th>意味</th></tr></thead><tbody><tr><td><code>r, r1, r2</code></td><td>レジスタ。GR0〜GR7</td></tr>
+<tr><td><code>adr</code></td><td>ラベル、10進、#16進、=定数 のどれか</td></tr>
+<tr><td><code>x</code></td><td>指標にするレジスタ。GR1〜GR7（GR0 は使えない）</td></tr>
+<tr><td><code>[ ]</code></td><td>省略できる</td></tr>
+<tr><td><code>番地</code></td><td>adr と x の値を足したもの。x がなければ adr そのもの</td></tr>
+<tr><td><code>(番地)</code></td><td>その番地にある値</td></tr>
+<tr><td><code>(SP)</code></td><td>SP が指す番地にある値</td></tr>
+<tr><td><code>定数</code></td><td>10進、#16進（4桁）、'文字列'、ラベル のどれか</td></tr></tbody></table></div>
+<h2>命令: 転送</h2>
+<div class="scroll"><table><thead><tr><th>書き方</th><th>命令コード</th><th>動き</th><th>名前</th><th>説明</th><th>FR</th></tr></thead><tbody><tr><td><code>LD r,adr[,x]</code></td><td>10</td><td>r ← (番地)</td><td>ロード</td><td></td><td>OF は 0。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>LD r1,r2</code></td><td>14</td><td>r1 ← r2</td><td>ロード</td><td></td><td>OF は 0。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>ST r,adr[,x]</code></td><td>11</td><td>(番地) ← r</td><td>ストア</td><td></td><td>変わらない</td></tr>
+<tr><td><code>LAD r,adr[,x]</code></td><td>12</td><td>r ← 番地</td><td>ロードアドレス</td><td>メモリは読まない。計算した番地の値がそのまま入る</td><td>変わらない</td></tr></tbody></table></div>
+<h2>命令: 計算</h2>
+<div class="scroll"><table><thead><tr><th>書き方</th><th>命令コード</th><th>動き</th><th>名前</th><th>説明</th><th>FR</th></tr></thead><tbody><tr><td><code>ADDA r,adr[,x]</code></td><td>20</td><td>r ← r + (番地)</td><td>算術加算</td><td>符号付きの数とみなして足す</td><td>結果が -32768〜32767 に収まらなければ OF=1。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>ADDA r1,r2</code></td><td>24</td><td>r1 ← r1 + r2</td><td>算術加算</td><td>符号付きの数とみなして足す</td><td>結果が -32768〜32767 に収まらなければ OF=1。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>SUBA r,adr[,x]</code></td><td>21</td><td>r ← r - (番地)</td><td>算術減算</td><td>符号付きの数とみなして引く</td><td>結果が -32768〜32767 に収まらなければ OF=1。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>SUBA r1,r2</code></td><td>25</td><td>r1 ← r1 - r2</td><td>算術減算</td><td>符号付きの数とみなして引く</td><td>結果が -32768〜32767 に収まらなければ OF=1。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>ADDL r,adr[,x]</code></td><td>22</td><td>r ← r + (番地)</td><td>論理加算</td><td>符号なしの数とみなして足す</td><td>結果が 0〜65535 に収まらなければ OF=1。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>ADDL r1,r2</code></td><td>26</td><td>r1 ← r1 + r2</td><td>論理加算</td><td>符号なしの数とみなして足す</td><td>結果が 0〜65535 に収まらなければ OF=1。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>SUBL r,adr[,x]</code></td><td>23</td><td>r ← r - (番地)</td><td>論理減算</td><td>符号なしの数とみなして引く</td><td>結果が 0〜65535 に収まらなければ OF=1。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>SUBL r1,r2</code></td><td>27</td><td>r1 ← r1 - r2</td><td>論理減算</td><td>符号なしの数とみなして引く</td><td>結果が 0〜65535 に収まらなければ OF=1。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>AND r,adr[,x]</code></td><td>30</td><td>r ← r AND (番地)</td><td>論理積</td><td>ビットごとに、両方 1 なら 1</td><td>OF は 0。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>AND r1,r2</code></td><td>34</td><td>r1 ← r1 AND r2</td><td>論理積</td><td>ビットごとに、両方 1 なら 1</td><td>OF は 0。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>OR r,adr[,x]</code></td><td>31</td><td>r ← r OR (番地)</td><td>論理和</td><td>ビットごとに、どちらかが 1 なら 1</td><td>OF は 0。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>OR r1,r2</code></td><td>35</td><td>r1 ← r1 OR r2</td><td>論理和</td><td>ビットごとに、どちらかが 1 なら 1</td><td>OF は 0。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>XOR r,adr[,x]</code></td><td>32</td><td>r ← r XOR (番地)</td><td>排他的論理和</td><td>ビットごとに、違っていれば 1</td><td>OF は 0。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>XOR r1,r2</code></td><td>36</td><td>r1 ← r1 XOR r2</td><td>排他的論理和</td><td>ビットごとに、違っていれば 1</td><td>OF は 0。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>SLA r,adr[,x]</code></td><td>50</td><td>r を番地の値だけ左へずらす</td><td>算術左シフト</td><td>一番左の符号ビットは動かない。空いた所は 0</td><td>OF は最後に押し出されたビット。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>SRA r,adr[,x]</code></td><td>51</td><td>r を番地の値だけ右へずらす</td><td>算術右シフト</td><td>一番左の符号ビットは動かない。空いた所は符号と同じビット</td><td>OF は最後に押し出されたビット。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>SLL r,adr[,x]</code></td><td>52</td><td>r を番地の値だけ左へずらす</td><td>論理左シフト</td><td>符号ビットも含めて動かす。空いた所は 0</td><td>OF は最後に押し出されたビット。SF は結果の左端のビット。0 なら ZF=1</td></tr>
+<tr><td><code>SRL r,adr[,x]</code></td><td>53</td><td>r を番地の値だけ右へずらす</td><td>論理右シフト</td><td>符号ビットも含めて動かす。空いた所は 0</td><td>OF は最後に押し出されたビット。SF は結果の左端のビット。0 なら ZF=1</td></tr></tbody></table></div>
+<h2>命令: 比較と分岐</h2>
+<div class="scroll"><table><thead><tr><th>書き方</th><th>命令コード</th><th>動き</th><th>名前</th><th>説明</th><th>FR</th></tr></thead><tbody><tr><td><code>CPA r,adr[,x]</code></td><td>40</td><td>r と (番地) を比べる</td><td>算術比較</td><td>符号付きの数として比べる。変わるのは FR だけ</td><td>OF は 0。左が小さければ SF=1、等しければ ZF=1</td></tr>
+<tr><td><code>CPA r1,r2</code></td><td>44</td><td>r1 と r2 を比べる</td><td>算術比較</td><td>符号付きの数として比べる。変わるのは FR だけ</td><td>OF は 0。左が小さければ SF=1、等しければ ZF=1</td></tr>
+<tr><td><code>CPL r,adr[,x]</code></td><td>41</td><td>r と (番地) を比べる</td><td>論理比較</td><td>符号なしの数として比べる。変わるのは FR だけ</td><td>OF は 0。左が小さければ SF=1、等しければ ZF=1</td></tr>
+<tr><td><code>CPL r1,r2</code></td><td>45</td><td>r1 と r2 を比べる</td><td>論理比較</td><td>符号なしの数として比べる。変わるのは FR だけ</td><td>OF は 0。左が小さければ SF=1、等しければ ZF=1</td></tr>
+<tr><td><code>JMI adr[,x]</code></td><td>61</td><td>SF=1 なら PR ← 番地</td><td>負分岐</td><td>条件に合わなければ、次の命令へ進む</td><td>変わらない</td></tr>
+<tr><td><code>JNZ adr[,x]</code></td><td>62</td><td>ZF=0 なら PR ← 番地</td><td>非零分岐</td><td>条件に合わなければ、次の命令へ進む</td><td>変わらない</td></tr>
+<tr><td><code>JZE adr[,x]</code></td><td>63</td><td>ZF=1 なら PR ← 番地</td><td>零分岐</td><td>条件に合わなければ、次の命令へ進む</td><td>変わらない</td></tr>
+<tr><td><code>JUMP adr[,x]</code></td><td>64</td><td>PR ← 番地</td><td>無条件分岐</td><td></td><td>変わらない</td></tr>
+<tr><td><code>JPL adr[,x]</code></td><td>65</td><td>SF=0 かつ ZF=0 なら PR ← 番地</td><td>正分岐</td><td>条件に合わなければ、次の命令へ進む</td><td>変わらない</td></tr>
+<tr><td><code>JOV adr[,x]</code></td><td>66</td><td>OF=1 なら PR ← 番地</td><td>オーバフロー分岐</td><td>条件に合わなければ、次の命令へ進む</td><td>変わらない</td></tr></tbody></table></div>
+<h2>命令: スタックと呼び出し</h2>
+<div class="scroll"><table><thead><tr><th>書き方</th><th>命令コード</th><th>動き</th><th>名前</th><th>説明</th><th>FR</th></tr></thead><tbody><tr><td><code>PUSH adr[,x]</code></td><td>70</td><td>SP ← SP - 1、(SP) ← 番地</td><td>プッシュ</td><td>メモリの値ではなく、計算した番地の値そのものを積む</td><td>変わらない</td></tr>
+<tr><td><code>POP r</code></td><td>71</td><td>r ← (SP)、SP ← SP + 1</td><td>ポップ</td><td></td><td>変わらない</td></tr>
+<tr><td><code>CALL adr[,x]</code></td><td>80</td><td>SP ← SP - 1、(SP) ← PR、PR ← 番地</td><td>コール</td><td>積まれるのは、次の命令の番地</td><td>変わらない</td></tr>
+<tr><td><code>RET</code></td><td>81</td><td>PR ← (SP)、SP ← SP + 1</td><td>リターン</td><td></td><td>変わらない</td></tr></tbody></table></div>
+<h2>命令: その他</h2>
+<div class="scroll"><table><thead><tr><th>書き方</th><th>命令コード</th><th>動き</th><th>名前</th><th>説明</th><th>FR</th></tr></thead><tbody><tr><td><code>NOP</code></td><td>00</td><td>何もしない</td><td>何もしない</td><td></td><td>変わらない</td></tr>
+<tr><td><code>SVC adr[,x]</code></td><td>F0</td><td>番地の値を番号として OS に渡す</td><td>スーパバイザコール</td><td>この処理系では 1 が入力、2 が出力。終わった後の GR も不定</td><td>不定（元の値が残るとは限らない）</td></tr></tbody></table></div>
+<h2>マクロ命令</h2>
+<div class="scroll"><table><thead><tr><th>書き方</th><th>命令コード</th><th>動き</th><th>名前</th><th>説明</th><th>FR</th></tr></thead><tbody><tr><td><code>IN 領域,文字長</code></td><td>なし</td><td>1 行ぶんの文字を領域に入れ、その数を文字長に入れる</td><td>入力</td><td>領域は 256 語の場所のラベル、文字長は 1 語の場所のラベル。1 文字が 1 語。256 文字を超えた分は捨てる。入力の終わりなら文字長は -1。機械語では 7 命令になる（PUSH が 2、LAD が 2、SVC が 1、POP が 2）</td><td>不定（元の値が残るとは限らない）</td></tr>
+<tr><td><code>OUT 領域,文字長</code></td><td>なし</td><td>領域の先頭から、文字長の数だけ文字を出す</td><td>出力</td><td>領域は文字を 1 語ずつ置いた場所のラベル、文字長は 1 語の場所のラベル。機械語では 7 命令になる（PUSH が 2、LAD が 2、SVC が 1、POP が 2）</td><td>不定（元の値が残るとは限らない）</td></tr>
+<tr><td><code>RPUSH</code></td><td>なし</td><td>GR1、GR2、…、GR7 の順に積む</td><td>レジスタをまとめて積む</td><td>GR0 は積まない。機械語では 7 命令になる（PUSH が 7）</td><td>変わらない</td></tr>
+<tr><td><code>RPOP</code></td><td>なし</td><td>GR7、GR6、…、GR1 の順に取り出す</td><td>レジスタをまとめて戻す</td><td>GR0 は戻さない。機械語では 7 命令になる（POP が 7）</td><td>変わらない</td></tr></tbody></table></div>
+<h2>擬似命令</h2>
+<div class="scroll"><table><thead><tr><th>書き方</th><th>命令コード</th><th>動き</th><th>名前</th><th>説明</th><th>FR</th></tr></thead><tbody><tr><td><code>START [ラベル]</code></td><td>なし</td><td>プログラムの先頭を示す</td><td>プログラムの始まり</td><td>左にプログラムの名前を必ず付ける。後ろのラベルは実行を始める場所。省略すると、すぐ次の命令から始まる。アセンブラへの指示で、機械語にはならない</td><td>関係しない</td></tr>
+<tr><td><code>END</code></td><td>なし</td><td>プログラムの終わりを示す</td><td>プログラムの終わり</td><td>=定数 で書いた値は、この直前にまとめて置かれる。アセンブラへの指示で、機械語にはならない</td><td>関係しない</td></tr>
+<tr><td><code>DS 語数</code></td><td>なし</td><td>語数の分だけ場所を空ける</td><td>場所を空ける</td><td>語数は 0 以上の 10進。値は入れない。0 なら場所は空けず、ラベルだけが付く</td><td>関係しない</td></tr>
+<tr><td><code>DC 定数[,定数]...</code></td><td>なし</td><td>定数を順に 1 語ずつ置く</td><td>値を置く</td><td>文字列は 1 文字が 1 語。ラベルならその番地が入る。命令ではない。値がそのままメモリに入る</td><td>関係しない</td></tr></tbody></table></div>
+<h2>機械語の形</h2>
+<p>1 語目の上位 8 ビットが命令コード、次の 4 ビットが r または r1、下位 4 ビットが x または r2。<code>adr</code> を取る命令は 2 語で、2 語目に番地が入る。それ以外は 1 語。</p>
+<p>例: <code>LD GR1,A</code> で A が <code>1007</code> 番地なら <code>1010 1007</code>。<code>10</code>＝LD、<code>1</code>＝GR1、<code>0</code>＝指標なし、<code>1007</code>＝A の番地。x の桁の 0 は「指標なし」で、GR0 のことではない。</p>
+<h2>例: 3 と 5 を足す</h2>
+<p>左から番地、機械語、ソース。<code>----</code> は値を入れずに空けた場所。シミュレーターで実行した結果から作っている。</p>
+<pre>                 MAIN    START
+1000  1010 1007          LD    GR1,A
+1002  2010 1008          ADDA  GR1,B
+1004  1110 1009          ST    GR1,C
+1006  8100               RET
+1007  0003       A       DC    3
+1008  0005       B       DC    5
+1009  ----       C       DS    1
+                         END
+</pre>
+<p>1 命令ずつの変化:</p>
+<div class="scroll"><table><thead><tr><th>命令</th><th>変わった所</th></tr></thead><tbody><tr><td><code>LD GR1,A</code></td><td>PR 1000 → 1002、GR1 0000 → 0003</td></tr>
+<tr><td><code>ADDA GR1,B</code></td><td>PR 1002 → 1004、GR1 0003 → 0008</td></tr>
+<tr><td><code>ST GR1,C</code></td><td>PR 1004 → 1006、1009 番地 CDCD → 0008</td></tr>
+<tr><td><code>RET</code></td><td>PR 1006 → FF00、SP FEFF → FF00</td></tr></tbody></table></div>
+<h2>このシミュレーターの約束事</h2>
+<p>仕様書が処理系に任せていて、このシミュレーターが決めたこと。ほかの処理系では違うことがある。</p>
+<ul><li>プログラムは <code>1000</code> 番地から置く。使えるのは <code>FDFF</code> 番地まで。</li><li>始まるとき、SP は <code>FEFF</code> で、そこに OS へ戻る番地 <code>FF00</code> が入っている。最後の RET でそこへ戻ると終了する。スタックは番地の小さい方へ伸びる。</li><li>まだ書いていないメモリは、目印の値 <code>CDCD</code> に見える。レジスタの最初の値は 0。</li><li><code>SVC 1</code> が入力、<code>SVC 2</code> が出力。ふつうは IN と OUT を使う。IN の領域は 256 語。</li><li>文字は JIS X 0201 の番号で、1 文字が 1 語に入る。例: <code>A</code> は <code>0041</code>。</li><li>桁数 0 のシフトでは、OF は 0 になる。</li><li>同じ <code>=定数</code> を 2 回書くと、場所も 2 つできる。</li><li>別々にアセンブルしたプログラムはつなげられない。ソースにないラベルはエラーになる。</li></ul>
+<h2>シミュレーターの使い方</h2>
+<p><a href="https://www.jumboly.jp/casl/simulator/">https://www.jumboly.jp/casl/simulator/</a> をパソコンのブラウザで開く。インストールは要らない。</p>
+<ul><li>左の欄にソースを貼り付けるか、<code>.cas</code> ファイルをドラッグして、「アセンブル」を押す（⌘Enter、Windows は Ctrl+Enter）。16進の語の並びも貼り付けられる。</li><li>アセンブルした後は、「1命令」（N）、「1段階」（S）、「実行」（R）、「リセット」（0）、「ソースを直す」（E）。</li><li>「1段階」は、取り出す、解読する、実行する、の 3 つに分けて進む。</li><li>右の上がレジスタ、下がメモリ。直前の操作で変わった値に色が付く。同じ値を 2進、16進、10進（符号なし・符号付き）で並べている。</li><li>書いている間は、Tab で次の欄へ進む。命令や書き方の候補は ⌘I（Ctrl+Space）、整形は ⇧⌥F（Shift+Alt+F）。</li></ul>
+</main></body>
+</html>
